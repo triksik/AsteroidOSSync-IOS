@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -59,4 +59,3 @@ jobs:
             ${{ runner.temp }}/AsteroidOSSync.ipa
           if-no-files-found: error
           retention-days: 7
-
