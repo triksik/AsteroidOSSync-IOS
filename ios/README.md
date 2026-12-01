@@ -1,18 +1,9 @@
 # Native iOS companion
 
-This directory starts the native Swift port as a separate iOS codebase. The Android app remains in `../app`.
+This is an unofficial, experimental iOS port of the Android AsteroidOS Sync companion app. It is community-made and is not affiliated with or endorsed by the AsteroidOS project or Apple Inc. The upstream Android project and this port are distributed under GPL-3.0; see the repository's [LICENSE](../LICENSE) and [AUTHORS](../AUTHORS).
 
-`AsteroidOSSync.xcodeproj` is the native iOS app target. It currently provides watch scanning and selection, connection state, battery reporting, automatic and manual time sync, screenshot transfer and saving to Photos, plus manual five-day weather sync using the watch's existing GATT format. The weather feature asks for coordinates and an OpenWeather API key; the key is stored in iOS Keychain. `AsteroidOSSyncKit` contains the BLE protocol, Core Bluetooth client, and weather forecast encoder.
+The Xcode project provides watch scanning and selection, connection state, battery reporting, time sync, screenshot transfer and saving to Photos, and manual five-day weather sync using the watch's GATT format. The weather feature sends manually entered coordinates and the user's OpenWeather API key to OpenWeather's API; the key is stored in iOS Keychain. Bluetooth sync is directly between the iPhone and watch. This project does not operate an app backend.
 
-Build and device testing require Xcode on macOS and a physical iPhone/watch pair. This checkout is being prepared on Windows, so Xcode signing, simulator builds, and BLE hardware behavior cannot be validated here.
+This is a test build. It has not been validated on a physical iPhone and AsteroidOS watch. Build and device testing require Xcode on macOS and a physical iPhone/watch pair. The GitHub Actions workflow builds the Simulator app and an unsigned iPhone IPA on a hosted Mac. The IPA is not an Apple-approved marketplace or web-distribution package, and it cannot be installed by tapping its download. A tester may sign and sideload it with their own Apple Account through AltStore Classic/AltServer. Free-account signing has Apple limits and requires periodic refresh.
 
-The repository’s `iOS build` GitHub Actions workflow builds the simulator app and an unsigned iPhone IPA on a hosted Mac. For a physical test, the tester can install that IPA through AltStore Classic/AltServer using their own Apple Account; free-account provisioning requires periodic refresh.
-
-## Distribution target: AltStore Classic (no paid developer account)
-
-The no-fee path is AltStore Classic, not AltStore PAL. Classic does not require Apple notarization or a paid Apple Developer Program membership, but each user installs and signs the app with their own Apple Account through AltServer. With a free account, Apple limits sideloaded apps to three active apps per device and provisioning expires after seven days, so users need to refresh the app regularly from AltServer.
-
-GitHub Actions can run the macOS/Xcode build and package an IPA for testing. It cannot test Bluetooth against the physical AsteroidOS watch; that still needs a real iPhone and watch. AltStore Classic supports distribution worldwide but offers fewer app entitlements than PAL, so any entitlement-dependent features must be checked before release.
-
-See [PORTING_REVIEW.md](PORTING_REVIEW.md) for the complete feature mapping and platform constraints.
-
+See [PORTING_REVIEW.md](PORTING_REVIEW.md) for the feature mapping and platform limitations.
