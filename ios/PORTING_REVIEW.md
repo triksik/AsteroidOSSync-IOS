@@ -1,10 +1,10 @@
 # AsteroidOS Sync iOS port review
 
-This repository is currently an Android application. The iOS version should be a separate native Swift app under `ios/`, while the existing Android app remains buildable and available.
+This repository contains the original Android application and an unofficial native Swift iOS port under `ios/`. The Android app remains available in `app/`.
 
 ## Port progress
 
-The first native iOS app slice is in place: foreground watch scanning and selection, saved-watch reconnect, battery notifications, time sync on connection/foreground/clock changes, screenshot transfer and Photos save, and manual five-day weather sync using the watch's existing characteristic encoding. Weather uses manually entered coordinates and a user-provided OpenWeather API key stored in Keychain. It has not yet been built with Xcode or exercised against a physical watch.
+The first native iOS app slice is in place: foreground watch scanning and selection, saved-watch reconnect, battery notifications, time sync on connection/foreground/clock changes, screenshot transfer and Photos save, and manual five-day weather sync using the watch's existing characteristic encoding. Weather uses manually entered coordinates and a user-provided OpenWeather API key stored in Keychain. The hosted macOS/Xcode workflow successfully built the Simulator app and unsigned iPhone IPA (workflow run #2). The Simulator app has not been interactively exercised, and the iOS app has not yet been tested on a physical iPhone and AsteroidOS watch.
 
 ## Feature mapping
 
