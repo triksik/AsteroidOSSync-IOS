@@ -1,0 +1,62 @@
+name: iOS build
+
+on:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build simulator app
+        run: >-
+          xcodebuild
+          -project ios/AsteroidOSSync.xcodeproj
+          -scheme AsteroidOSSync
+          -configuration Debug
+          -sdk iphonesimulator
+          -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath "$RUNNER_TEMP/SimulatorBuild"
+          CODE_SIGNING_ALLOWED=NO
+          build
+
+      - name: Build unsigned iPhone app and package IPA
+        run: |
+          xcodebuild \
+            -project ios/AsteroidOSSync.xcodeproj \
+            -scheme AsteroidOSSync \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DeviceBuild" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/DeviceBuild/Build/Products/Debug-iphoneos/AsteroidOSSync.app" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          /usr/bin/zip -qr "$RUNNER_TEMP/AsteroidOSSync.ipa" Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asteroid-ios-build
+          path: |
+            ${{ runner.temp }}/SimulatorBuild/Build/Products/Debug-iphonesimulator/AsteroidOSSync.app
+            ${{ runner.temp }}/AsteroidOSSync.ipa
+          if-no-files-found: error
+          retention-days: 7
+
