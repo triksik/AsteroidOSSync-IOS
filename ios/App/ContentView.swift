@@ -7,153 +7,84 @@ import Photos
 struct ContentView: View {
     @ObservedObject var bluetooth: AsteroidBluetoothClient
     @Environment(\.scenePhase) private var scenePhase
-    @State private var photoSaveMessage: String?
-    @State private var weatherMessage: String?
-    @State private var weatherIsLoading = false
+    @AppStorage("selectedWatchName") private var selectedWatchName = ""
     @AppStorage("weatherLatitude") private var weatherLatitude = ""
     @AppStorage("weatherLongitude") private var weatherLongitude = ""
     @State private var weatherAPIKey = WeatherAPIKeyStore.load()
+    @State private var showingWeatherSettings = false
+    @State private var screenshotAlertMessage = ""
+    @State private var showingScreenshotAlert = false
+    @State private var weatherAlertMessage = ""
+    @State private var showingWeatherAlert = false
+    @State private var weatherIsLoading = false
+
+    private var showingWatchDetails: Bool {
+        if !selectedWatchName.isEmpty { return true }
+        switch bluetooth.connectionState {
+        case .connecting, .connected:
+            return true
+        case .idle, .scanning, .failed:
+            return false
+        }
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    connectionStatus
-
-                    if bluetooth.connectionState == .connected {
-                        batteryRow
-                        Button {
-                            bluetooth.synchronizeTime()
-                        } label: {
-                            Label("Sync time now", systemImage: "clock.arrow.circlepath")
-                        }
-                        Button(role: .destructive) {
-                            bluetooth.disconnect()
-                        } label: {
-                            Label("Disconnect", systemImage: "xmark.circle")
-                        }
-
-                        Button {
-                            bluetooth.requestScreenshot()
-                            photoSaveMessage = nil
-                        } label: {
-                            Label("Request watch screenshot", systemImage: "camera")
-                        }
-                        .disabled(!bluetooth.screenshotAvailable || bluetooth.screenshotProgress != nil)
-
-                        if let progress = bluetooth.screenshotProgress {
-                            ProgressView("Downloading screenshot", value: progress)
-                        }
-
-                        if let error = bluetooth.screenshotError {
-                            Label(error, systemImage: "exclamationmark.triangle.fill")
-                                .font(.footnote)
-                                .foregroundStyle(.orange)
-                        }
-
-                        if let screenshot = bluetooth.screenshotData,
-                           let image = UIImage(data: screenshot) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Image(uiImage: image)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                                Button {
-                                    saveToPhotos(image)
-                                } label: {
-                                    Label("Save to Photos", systemImage: "square.and.arrow.down")
-                                }
-                                if let photoSaveMessage {
-                                    Text(photoSaveMessage)
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-
-                        Group {
-                            TextField("Latitude", text: $weatherLatitude)
-                                .keyboardType(.numbersAndPunctuation)
-                            TextField("Longitude", text: $weatherLongitude)
-                                .keyboardType(.numbersAndPunctuation)
-                            SecureField("OpenWeather API key", text: $weatherAPIKey)
-                            Button {
-                                Task { await syncWeather() }
-                            } label: {
-                                Label("Sync five-day weather", systemImage: "cloud.sun")
-                            }
-                            .disabled(!bluetooth.weatherAvailable || weatherIsLoading ||
-                                      weatherAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            if weatherIsLoading {
-                                ProgressView("Fetching forecast")
-                            }
-                            if let weatherMessage {
-                                Text(weatherMessage)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                } header: {
-                    Text("Watch")
+            Group {
+                if showingWatchDetails {
+                    watchDetailScreen
+                } else {
+                    watchScanScreen
                 }
-
-                if bluetooth.connectionState != .connected {
-                    Section {
-                        if bluetooth.connectionState == .scanning && bluetooth.discoveredWatches.isEmpty {
-                            HStack(spacing: 12) {
-                                ProgressView()
-                                Text("Looking for AsteroidOS watches…")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        ForEach(bluetooth.discoveredWatches) { watch in
-                            Button {
-                                bluetooth.connect(to: watch)
-                            } label: {
-                                Label(watch.name, systemImage: "applewatch")
-                                    .contentShape(Rectangle())
-                            }
-                            .disabled(bluetooth.connectionState == .connecting)
-                        }
-
-                        Button {
-                            bluetooth.startScanning()
+            }
+            .navigationTitle(showingWatchDetails ? resolvedWatchName : "AsteroidOS Sync")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if showingWatchDetails {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button("Unpair", role: .destructive, action: unpairWatch)
                         } label: {
-                            Label("Scan for watches", systemImage: "magnifyingglass")
+                            Image(systemName: "ellipsis")
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
                         }
-                        .disabled(bluetooth.availability != .poweredOn || bluetooth.connectionState == .connecting)
-                    } header: {
-                        Text("Nearby watches")
-                    } footer: {
-                        if bluetooth.availability == .unknown {
-                            Text("Starting Bluetooth…")
-                        } else if bluetooth.availability == .unavailable {
-                            Text("Turn on Bluetooth to find your watch.")
-                        } else {
-                            Text("Keep your watch nearby and make sure Bluetooth is enabled on it.")
-                        }
-                    }
-                }
-
-                Section {
-                    Toggle("Sync time automatically", isOn: $bluetooth.isTimeSyncEnabled)
-                } footer: {
-                    Text("Time sync runs when the watch connects and when this app returns to the foreground.")
-                }
-
-                if case let .failed(message) = bluetooth.connectionState {
-                    Section {
-                        Label(message, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                    } header: {
-                        Text("Connection issue")
+                        .accessibilityLabel("Watch options")
                     }
                 }
             }
-            .navigationTitle("AsteroidOS Sync")
+            .onAppear {
+                if selectedWatchName.isEmpty, showingWatchDetails {
+                    selectedWatchName = bluetooth.activeWatchName.isEmpty ? "AsteroidOS watch" : bluetooth.activeWatchName
+                } else if !showingWatchDetails {
+                    bluetooth.startScanning()
+                }
+            }
+            .onChange(of: bluetooth.availability) { availability in
+                if availability == .poweredOn, !showingWatchDetails {
+                    bluetooth.startScanning()
+                }
+            }
+            .onChange(of: bluetooth.connectionState) { state in
+                switch state {
+                case .connecting, .connected:
+                    if selectedWatchName.isEmpty {
+                        selectedWatchName = bluetooth.activeWatchName.isEmpty ? "AsteroidOS watch" : bluetooth.activeWatchName
+                    }
+                case .idle, .scanning, .failed:
+                    break
+                }
+            }
             .onChange(of: weatherAPIKey) { WeatherAPIKeyStore.save($0) }
+            .onChange(of: bluetooth.screenshotData) { data in
+                guard let data, let image = UIImage(data: data) else { return }
+                saveScreenshotToPhotos(image)
+            }
+            .onChange(of: bluetooth.screenshotError) { message in
+                guard let message else { return }
+                screenshotAlertMessage = message
+                showingScreenshotAlert = true
+            }
             .onChange(of: scenePhase) { phase in
                 if phase == .active, bluetooth.isTimeSyncEnabled, bluetooth.connectionState == .connected {
                     bluetooth.synchronizeTime()
@@ -169,90 +100,251 @@ struct ContentView: View {
                     bluetooth.synchronizeTime()
                 }
             }
+            .sheet(isPresented: $showingWeatherSettings) {
+                weatherSettingsScreen
+            }
+            .alert("Screenshot", isPresented: $showingScreenshotAlert) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(screenshotAlertMessage)
+            }
+        }
+    }
+
+    private var resolvedWatchName: String {
+        if !selectedWatchName.isEmpty { return selectedWatchName }
+        if !bluetooth.activeWatchName.isEmpty { return bluetooth.activeWatchName }
+        return "AsteroidOS watch"
+    }
+
+    private var watchScanScreen: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 12)
+
+            Text(scanSummary)
+                .font(.title3)
+                .multilineTextAlignment(.center)
+                .padding(.bottom, 22)
+
+            ZStack {
+                ScanPulse(isActive: bluetooth.connectionState == .scanning)
+                Button(action: bluetooth.startScanning) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.title2.weight(.semibold))
+                        .frame(width: 68, height: 68)
+                }
+                .buttonStyle(.plain)
+                .modifier(LiquidGlassAction())
+                .disabled(bluetooth.availability != .poweredOn)
+                .accessibilityLabel("Scan for watches")
+            }
+            .frame(height: 126)
+
+            Spacer(minLength: 18)
+
+            if !bluetooth.discoveredWatches.isEmpty {
+                List {
+                    ForEach(bluetooth.discoveredWatches) { watch in
+                        Button {
+                            selectWatch(watch)
+                        } label: {
+                            Text(watch.name)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .frame(maxHeight: 260)
+            }
+
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal)
+    }
+
+    private var scanSummary: String {
+        if bluetooth.availability != .poweredOn {
+            return bluetooth.availability == .unknown ? "Starting Bluetooth…" : "Bluetooth unavailable"
+        }
+        if bluetooth.connectionState == .scanning, bluetooth.discoveredWatches.isEmpty {
+            return "Searching for watches"
+        }
+        switch bluetooth.discoveredWatches.count {
+        case 0: return "No watches found"
+        case 1: return "Found one watch"
+        default: return "Found \(bluetooth.discoveredWatches.count) watches"
         }
     }
 
     @ViewBuilder
-    private var connectionStatus: some View {
-        HStack(spacing: 12) {
-            Image(systemName: statusSymbol)
-                .font(.title2)
-                .foregroundStyle(statusColor)
-                .frame(width: 32)
+    private var watchDetailScreen: some View {
+        if bluetooth.connectionState == .connected {
+            List {
+                Section {
+                    HStack {
+                        Label("Connected", systemImage: "checkmark.icloud")
+                        Spacer()
+                        Label {
+                            Text(bluetooth.batteryLevel.map { "\($0) %" } ?? "—")
+                        } icon: {
+                            Image(systemName: "battery.100percent")
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                }
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(statusTitle)
-                    .font(.headline)
-                Text(statusDetail)
-                    .font(.subheadline)
+                Section {
+                    Button {
+                        showingWeatherSettings = true
+                    } label: {
+                        Label("Weather settings", systemImage: "cloud.sun")
+                    }
+                }
+
+                Section {
+                    Button(action: bluetooth.requestScreenshot) {
+                        Label(screenshotButtonTitle, systemImage: "photo")
+                    }
+                    .disabled(!bluetooth.screenshotAvailable || bluetooth.screenshotProgress != nil)
+                }
+
+                Section {
+                    Toggle(isOn: $bluetooth.isTimeSyncEnabled) {
+                        Label("Synchronize time", systemImage: "clock")
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+        } else {
+            VStack(spacing: 14) {
+                Image(systemName: "icloud")
+                    .font(.system(size: 76, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(detailStatus)
+                    .font(.title3)
                     .foregroundStyle(.secondary)
             }
-
-            Spacer()
-
-            if bluetooth.connectionState == .connecting {
-                ProgressView()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom) {
+                HStack {
+                    Spacer()
+                    connectionButton
+                }
+                .padding()
             }
         }
-        .padding(.vertical, 4)
-    }
-
-    private var batteryRow: some View {
-        HStack {
-            Label("Watch battery", systemImage: "battery.100percent")
-            Spacer()
-            if let level = bluetooth.batteryLevel {
-                Text("\(level)%")
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Reading…")
-                    .foregroundStyle(.secondary)
+        .safeAreaInset(edge: .bottom) {
+            if bluetooth.connectionState == .connected {
+                HStack {
+                    Spacer()
+                    connectionButton
+                }
+                .padding()
             }
         }
     }
 
-    private var statusTitle: String {
+    private var screenshotButtonTitle: String {
+        bluetooth.screenshotProgress == nil ? "Grab a screenshot" : "Downloading…"
+    }
+
+    private var detailStatus: String {
         switch bluetooth.connectionState {
-        case .idle: "Not connected"
-        case .scanning: "Searching"
-        case .connecting: "Connecting"
+        case .connecting: "Connecting…"
+        case .failed, .idle, .scanning: "Disconnected"
         case .connected: "Connected"
-        case .failed: "Connection failed"
         }
     }
 
-    private var statusDetail: String {
-        switch bluetooth.connectionState {
-        case .idle: bluetooth.availability == .poweredOn ? "Choose a nearby watch to connect." : "Bluetooth is unavailable."
-        case .scanning: "Searching for a nearby watch."
-        case .connecting: "Establishing a Bluetooth connection."
-        case .connected: "Your watch is ready to sync."
-        case .failed: "Check the watch and try again."
+    private var connectionButton: some View {
+        Button(action: toggleConnection) {
+            Image(systemName: bluetooth.connectionState == .connected ? "bluetooth.slash" : "bluetooth")
+                .font(.title2.weight(.semibold))
+                .frame(width: 56, height: 56)
+        }
+        .buttonStyle(.plain)
+        .modifier(LiquidGlassAction())
+        .disabled(bluetooth.connectionState == .connecting)
+        .accessibilityLabel(bluetooth.connectionState == .connected ? "Disconnect" : "Connect")
+    }
+
+    private var weatherSettingsScreen: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Latitude", text: $weatherLatitude)
+                        .keyboardType(.numbersAndPunctuation)
+                    TextField("Longitude", text: $weatherLongitude)
+                        .keyboardType(.numbersAndPunctuation)
+                } header: {
+                    Text("Location")
+                }
+
+                Section {
+                    SecureField("OpenWeather API key", text: $weatherAPIKey)
+                } header: {
+                    Text("Weather provider")
+                }
+
+                Section {
+                    Button {
+                        Task { await syncWeather() }
+                    } label: {
+                        if weatherIsLoading {
+                            ProgressView("Syncing weather")
+                        } else {
+                            Label("Sync weather", systemImage: "cloud.sun")
+                        }
+                    }
+                    .disabled(!bluetooth.weatherAvailable || weatherIsLoading ||
+                              weatherAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .navigationTitle("Weather settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { showingWeatherSettings = false }
+                }
+            }
+            .alert("Weather", isPresented: $showingWeatherAlert) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(weatherAlertMessage)
+            }
         }
     }
 
-    private var statusSymbol: String {
-        switch bluetooth.connectionState {
-        case .idle, .failed: "applewatch.slash"
-        case .scanning, .connecting: "applewatch.radiowaves.left.and.right"
-        case .connected: "applewatch"
+    private func selectWatch(_ watch: WatchCandidate) {
+        selectedWatchName = watch.name
+        bluetooth.connect(to: watch)
+    }
+
+    private func toggleConnection() {
+        if bluetooth.connectionState == .connected {
+            bluetooth.disconnect()
+        } else {
+            bluetooth.reconnectSavedWatch()
         }
     }
 
-    private var statusColor: Color {
-        switch bluetooth.connectionState {
-        case .idle: .secondary
-        case .scanning, .connecting: .blue
-        case .connected: .green
-        case .failed: .orange
-        }
+    private func unpairWatch() {
+        bluetooth.unpair()
+        selectedWatchName = ""
+        showingWeatherSettings = false
+        bluetooth.startScanning()
     }
 
-    private func saveToPhotos(_ image: UIImage) {
+    private func saveScreenshotToPhotos(_ image: UIImage) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
                 DispatchQueue.main.async {
-                    photoSaveMessage = "Allow photo access in Settings to save the screenshot."
+                    screenshotAlertMessage = "Allow Photos access to save the screenshot."
+                    showingScreenshotAlert = true
                 }
                 return
             }
@@ -260,7 +352,9 @@ struct ContentView: View {
                 PHAssetChangeRequest.creationRequestForAsset(from: image)
             } completionHandler: { saved, error in
                 DispatchQueue.main.async {
-                    photoSaveMessage = saved ? "Saved to Photos." : (error?.localizedDescription ?? "Could not save the screenshot.")
+                    screenshotAlertMessage = saved ? "Screenshot saved to Photos." :
+                        (error?.localizedDescription ?? "Could not save the screenshot.")
+                    showingScreenshotAlert = true
                 }
             }
         }
@@ -272,10 +366,10 @@ struct ContentView: View {
         defer { weatherIsLoading = false }
         guard let latitude = Double(weatherLatitude.trimmingCharacters(in: .whitespacesAndNewlines)),
               let longitude = Double(weatherLongitude.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            weatherMessage = "Enter latitude and longitude for your weather location."
+            weatherAlertMessage = "Enter latitude and longitude for your weather location."
+            showingWeatherAlert = true
             return
         }
-        weatherMessage = "Getting forecast…"
         do {
             let payload = try await WeatherForecast.fetch(
                 latitude: latitude,
@@ -286,12 +380,49 @@ struct ContentView: View {
                                         conditionIDs: payload.conditionIDs,
                                         minimumTemperatures: payload.minimumTemperatures,
                                         maximumTemperatures: payload.maximumTemperatures) else {
-                weatherMessage = "Weather sync is not ready. Reconnect to the watch and try again."
+                weatherAlertMessage = "Weather sync is not ready. Reconnect to the watch and try again."
+                showingWeatherAlert = true
                 return
             }
-            weatherMessage = "Forecast sent to the watch."
+            showingWeatherSettings = false
         } catch {
-            weatherMessage = error.localizedDescription
+            weatherAlertMessage = error.localizedDescription
+            showingWeatherAlert = true
+        }
+    }
+}
+
+private struct ScanPulse: View {
+    let isActive: Bool
+    @State private var isPulsing = false
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<3) { index in
+                Circle()
+                    .stroke(Color.accentColor.opacity(isActive && isPulsing ? 0 : 0.24), lineWidth: 1.5)
+                    .frame(width: 64, height: 64)
+                    .scaleEffect(isActive && isPulsing ? 1.65 : 0.8)
+                    .animation(
+                        isActive
+                            ? .easeOut(duration: 1.8).delay(Double(index) * 0.55).repeatForever(autoreverses: false)
+                            : .default,
+                        value: isPulsing
+                    )
+            }
+        }
+        .frame(width: 126, height: 126)
+        .onAppear { isPulsing = true }
+    }
+}
+
+private struct LiquidGlassAction: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            content.background(.regularMaterial, in: Circle())
         }
     }
 }
