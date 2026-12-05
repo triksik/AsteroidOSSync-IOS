@@ -181,54 +181,56 @@ struct ContentView: View {
 
     @ViewBuilder
     private var watchDetailScreen: some View {
-        if bluetooth.connectionState == .connected {
-            List {
-                Section {
-                    HStack {
-                        Label("Connected", systemImage: "checkmark.icloud")
-                        Spacer()
-                        Label {
-                            Text(bluetooth.batteryLevel.map { "\($0) %" } ?? "—")
-                        } icon: {
-                            Image(systemName: "battery.100percent")
+        Group {
+            if bluetooth.connectionState == .connected {
+                List {
+                    Section {
+                        HStack {
+                            Label("Connected", systemImage: "checkmark.icloud")
+                            Spacer()
+                            Label {
+                                Text(bluetooth.batteryLevel.map { "\($0) %" } ?? "—")
+                            } icon: {
+                                Image(systemName: "battery.100percent")
+                            }
+                            .foregroundStyle(.secondary)
                         }
+                    }
+
+                    Section {
+                        Button {
+                            showingWeatherSettings = true
+                        } label: {
+                            Label("Weather settings", systemImage: "cloud.sun")
+                        }
+                    }
+
+                    Section {
+                        Button(action: bluetooth.requestScreenshot) {
+                            Label(screenshotButtonTitle, systemImage: "photo")
+                        }
+                        .disabled(!bluetooth.screenshotAvailable || bluetooth.screenshotProgress != nil)
+                    }
+
+                    Section {
+                        Toggle(isOn: $bluetooth.isTimeSyncEnabled) {
+                            Label("Synchronize time", systemImage: "clock")
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+            } else {
+                VStack(spacing: 14) {
+                    Image(systemName: "icloud")
+                        .font(.system(size: 76, weight: .regular))
                         .foregroundStyle(.secondary)
-                    }
+                        .accessibilityHidden(true)
+                    Text(detailStatus)
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
                 }
-
-                Section {
-                    Button {
-                        showingWeatherSettings = true
-                    } label: {
-                        Label("Weather settings", systemImage: "cloud.sun")
-                    }
-                }
-
-                Section {
-                    Button(action: bluetooth.requestScreenshot) {
-                        Label(screenshotButtonTitle, systemImage: "photo")
-                    }
-                    .disabled(!bluetooth.screenshotAvailable || bluetooth.screenshotProgress != nil)
-                }
-
-                Section {
-                    Toggle(isOn: $bluetooth.isTimeSyncEnabled) {
-                        Label("Synchronize time", systemImage: "clock")
-                    }
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .listStyle(.insetGrouped)
-        } else {
-            VStack(spacing: 14) {
-                Image(systemName: "icloud")
-                    .font(.system(size: 76, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text(detailStatus)
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .safeAreaInset(edge: .bottom) {
             HStack {
