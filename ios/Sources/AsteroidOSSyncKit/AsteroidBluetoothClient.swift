@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import Combine
 import CoreBluetooth
@@ -39,6 +39,7 @@ private struct PendingBLEWrite {
 public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     @Published public private(set) var availability: BluetoothAvailability = .unknown
     @Published public private(set) var connectionState: WatchConnectionState = .idle
+    @Published public private(set) var activeWatchName = ""
     @Published public private(set) var discoveredWatches: [WatchCandidate] = []
     @Published public private(set) var batteryLevel: Int?
     @Published public private(set) var screenshotAvailable = false
@@ -55,6 +56,7 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     private var central: CBCentralManager!
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var activePeripheral: CBPeripheral?
+    private var shouldReconnect = true
     private var timeCharacteristic: CBCharacteristic?
     private var screenshotRequestCharacteristic: CBCharacteristic?
     private var weatherCharacteristics: [CBUUID: CBCharacteristic] = [:]
@@ -110,15 +112,60 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
         central.stopScan()
         connectionState = .connecting
         activePeripheral = peripheral
+        activeWatchName = candidate.name
+        shouldReconnect = true
         UserDefaults.standard.set(candidate.id.uuidString, forKey: Self.savedWatchIdentifierKey)
         peripheral.delegate = self
         central.connect(peripheral)
     }
 
     public func disconnect() {
-        guard let activePeripheral else { return }
+        shouldReconnect = false
+        connectionState = .idle
+        if let activePeripheral {
+            central.cancelPeripheralConnection(activePeripheral)
+        }
+    }
+
+    /// Reconnect to the previously selected watch without returning to discovery.
+    public func reconnectSavedWatch() {
+        guard availability == .poweredOn,
+              let identifierString = UserDefaults.standard.string(forKey: Self.savedWatchIdentifierKey),
+              let identifier = UUID(uuidString: identifierString),
+              let peripheral = central.retrievePeripherals(withIdentifiers: [identifier]).first else {
+            return
+        }
+        shouldReconnect = true
+        activePeripheral = peripheral
+        if activeWatchName.isEmpty {
+            activeWatchName = peripheral.name ?? "AsteroidOS watch"
+        }
+        peripheral.delegate = self
+        if peripheral.state == .connected {
+            connectionState = .connected
+            discoverWatchServices(on: peripheral)
+        } else {
+            connectionState = .connecting
+            central.connect(peripheral)
+        }
+    }
+
+    /// Forget the selected watch and disconnect it if it is currently connected.
+    public func unpair() {
         UserDefaults.standard.removeObject(forKey: Self.savedWatchIdentifierKey)
-        central.cancelPeripheralConnection(activePeripheral)
+        shouldReconnect = false
+        if let activePeripheral {
+            central.cancelPeripheralConnection(activePeripheral)
+        }
+        activePeripheral = nil
+        activeWatchName = ""
+        connectionState = .idle
+        batteryLevel = nil
+        screenshotAvailable = false
+        weatherAvailable = false
+        screenshotData = nil
+        screenshotProgress = nil
+        weatherCharacteristics.removeAll()
     }
 
     /// Ask the watch to send its current screenshot using the existing GATT protocol.
@@ -281,6 +328,8 @@ extension AsteroidBluetoothClient: CBCentralManagerDelegate {
               let identifier = UUID(uuidString: identifierString),
               let peripheral = central.retrievePeripherals(withIdentifiers: [identifier]).first else { return }
         activePeripheral = peripheral
+        activeWatchName = peripheral.name ?? "AsteroidOS watch"
+        shouldReconnect = true
         peripheral.delegate = self
         connectionState = .connecting
         central.connect(peripheral)
@@ -291,6 +340,8 @@ extension AsteroidBluetoothClient: CBCentralManagerDelegate {
         guard let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral],
               let peripheral = restored.first else { return }
         activePeripheral = peripheral
+        activeWatchName = peripheral.name ?? "AsteroidOS watch"
+        shouldReconnect = true
         peripheral.delegate = self
         if peripheral.state == .connected {
             connectionState = .connected
@@ -314,12 +365,19 @@ extension AsteroidBluetoothClient: CBCentralManagerDelegate {
         } else {
             discoveredWatches.append(candidate)
         }
+        if UserDefaults.standard.string(forKey: Self.savedWatchIdentifierKey) == candidate.id.uuidString,
+           connectionState == .connecting,
+           activePeripheral == nil {
+            connect(to: candidate)
+        }
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         scanTimeout?.cancel()
         scanTimeout = nil
         activePeripheral = peripheral
+        activeWatchName = peripheral.name ?? activeWatchName
+        shouldReconnect = true
         peripheral.delegate = self
         connectionState = .connected
         discoverWatchServices(on: peripheral)
@@ -351,7 +409,9 @@ extension AsteroidBluetoothClient: CBCentralManagerDelegate {
             screenshotTimeout = nil
             screenshotProgress = nil
             let savedIdentifier = UserDefaults.standard.string(forKey: Self.savedWatchIdentifierKey)
-            if savedIdentifier == peripheral.identifier.uuidString, availability == .poweredOn {
+            if shouldReconnect,
+               savedIdentifier == peripheral.identifier.uuidString,
+               availability == .poweredOn {
                 connectionState = .connecting
                 activePeripheral = peripheral
                 central.connect(peripheral)
