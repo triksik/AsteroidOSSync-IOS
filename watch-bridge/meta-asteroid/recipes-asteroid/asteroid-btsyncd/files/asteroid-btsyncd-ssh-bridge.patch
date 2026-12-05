@@ -102,7 +102,7 @@ new file mode 100644
 +
 +namespace {
 +constexpr qsizetype MaxQueuedBytes = 64 * 1024;
-+constexpr qsizetype NotificationChunkBytes = 20;
++static constexpr qsizetype NotificationChunkBytes = 20;
 +
 +class BridgeSession : public QObject
 +{
