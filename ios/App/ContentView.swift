@@ -229,22 +229,13 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .bottom) {
-                HStack {
-                    Spacer()
-                    connectionButton
-                }
-                .padding()
-            }
         }
         .safeAreaInset(edge: .bottom) {
-            if bluetooth.connectionState == .connected {
-                HStack {
-                    Spacer()
-                    connectionButton
-                }
-                .padding()
+            HStack {
+                Spacer()
+                connectionButton
             }
+            .padding()
         }
     }
 
