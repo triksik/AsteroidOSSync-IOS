@@ -177,8 +177,8 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
         guard let characteristic = notificationUpdateCharacteristic else { return }
         // Android serializes this Java Int as signed decimal in the XML.
         let id = "-1518444515"
-        let notification = "<insert><id>\\(id)</id><pn>org.asteroidos.sync.findmywatch</pn><vb>normal</vb><an>AsteroidOS Sync</an><ai>ios-watch-vibrating</ai><su>Watch finder</su><bo>The phone is searching for you!</bo></insert>"
-        let remove = "<removed><id>\\(id)</id></removed>"
+        let notification = "<insert><id>\(id)</id><pn>org.asteroidos.sync.findmywatch</pn><vb>normal</vb><an>AsteroidOS Sync</an><ai>ios-watch-vibrating</ai><su>Watch finder</su><bo>The phone is searching for you!</bo></insert>"
+        let remove = "<removed><id>\(id)</id></removed>"
         enqueueWrite(Data(remove.utf8), to: characteristic, failureMessage: "Could not send the watch finder alert.")
         enqueueWrite(Data(notification.utf8), to: characteristic, failureMessage: "Could not send the watch finder alert.")
     }
