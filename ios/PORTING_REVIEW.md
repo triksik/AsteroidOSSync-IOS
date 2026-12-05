@@ -28,7 +28,7 @@ The first native iOS app slice is in place: foreground watch scanning and select
 
 1. Establish a native Swift app and a shared protocol layer. Preserve the existing UUIDs and byte encodings.
 2. Deliver a foreground connection flow with watch selection, connection state, battery, and time sync. Add Bluetooth state restoration after foreground behavior is stable.
-3. Port screenshot transfer and weather as opt-in modules, with manual location and safe API-key handling.
+3. Validate screenshot transfer and automatic weather sync on a real watch, including location permission and user API-key setup.
 4. Verify the watch's built-in ANCS pairing and notification flow with an iPhone; document the BLE pairing requirement for testers.
 5. Design and integrate a watch-side BLE SSH/package service before adding iOS shell or sideloading controls. Confirm it can ship across AsteroidOS device images and has a bootstrap update path.
 6. Remove or redesign Android-only media-session, call-state, and system-ringer behaviors. Do not present them as supported until a concrete iOS-supported transport or service exists.

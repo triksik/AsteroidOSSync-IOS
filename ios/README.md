@@ -8,7 +8,7 @@ AsteroidOS watches implement Apple's Notification Center Service (ANCS). After p
 
 SSH over BLE and installing `.ipk` watch applications are not available in the stock AsteroidOS BLE profiles. They require a new watch-side BLE service as well as iOS support; adding controls to this app alone would not make those features work.
 
-Build and device testing require Xcode on macOS and a physical iPhone/watch pair. This checkout is being prepared on Windows, so Xcode signing, simulator builds, and BLE hardware behavior cannot be validated here.
+GitHub Actions compiles the simulator app on a hosted Mac. BLE pairing, watch behavior, and installation on a physical iPhone still need device testing. Pushes do not package an IPA; the workflow only packages one after a manual run with `build_ipa` enabled.
 
 The repository’s `iOS build` GitHub Actions workflow builds the simulator app and an unsigned iPhone IPA on a hosted Mac. For a physical test, the tester can install that IPA through AltStore Classic/AltServer using their own Apple Account; free-account provisioning requires periodic refresh.
 
