@@ -21,8 +21,8 @@ public:
     {
         QDBusInterface service(
             QStringLiteral("org.asteroidos.btsyncd"),
-            QStringLiteral("/org/asteroidos/btsyncd/service0"),
-            QStringLiteral("org.bluez.GattService1"),
+            QStringLiteral("/org/asteroidos/btsyncd/service0/char1"),
+            QStringLiteral("org.bluez.GattCharacteristic1"),
             QDBusConnection::systemBus()
         );
         if (!service.isValid()) {

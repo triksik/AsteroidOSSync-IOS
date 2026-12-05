@@ -8,6 +8,7 @@ project(
 
 find_package(ECM REQUIRED NO_MODULE)
 find_package(AsteroidApp6 REQUIRED)
+find_package(Qt6 REQUIRED COMPONENTS DBus)
 
 set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH} ${ASTEROID_MODULE_PATH})
 

@@ -1,51 +1,59 @@
-diff --git a/src/notificationservice.h b/src/notificationservice.h
-index 7f38617..4dce12a 100644
---- a/src/notificationservice.h
-+++ b/src/notificationservice.h
-@@ -19,6 +19,7 @@
- #include <QObject>
- 
- #include "service.h"
- 
-+class NotificationsFeedbackChrc;
- class NotificationService : public Service
- {
-     Q_OBJECT
-@@ -27,9 +28,12 @@ public:
-     explicit NotificationService(int index, QDBusConnection bus, QObject *parent = 0);
- 
-+public slots:
-+    bool FindPhone();
-+
- private slots:
-     void NotificationClosed(uint replacesId, uint);
- 
- private:
-+    NotificationsFeedbackChrc *mFeedback;
-     QHash<int, uint> mKnownAndroidNotifs;
- };
- 
 diff --git a/src/notificationservice.cpp b/src/notificationservice.cpp
-index 56278fa..d2c8a93 100644
 --- a/src/notificationservice.cpp
 +++ b/src/notificationservice.cpp
-@@ -102,14 +102,62 @@ private:
+@@ -17,6 +17,7 @@
+ #include "notificationservice.h"
+ #include "characteristic.h"
+ #include "common.h"
  
- class NotificationsFeedbackChrc : public Characteristic
- {
-+    Q_OBJECT
-+    Q_PROPERTY(QByteArray Value READ getValue NOTIFY valueChanged)
- public:
-     NotificationsFeedbackChrc(QDBusConnection bus, int index, QHash<int, uint> *knownAndroidNotifs, Service *service)
+ #include <QDBusInterface>
++#include <QDBusMessage>
+ #include <QXmlStreamReader>
+@@ -125,25 +125,67 @@
+-class NotificationsFeedbackChrc : public Characteristic
+-{
+-public:
+-    NotificationsFeedbackChrc(QDBusConnection bus, int index, QHash<int, uint> *knownAndroidNotifs, Service *service)
 -         : Characteristic(bus, index, NOTI_FDB_UUID, {"encrypt-authenticated-notify"}, service), mKnownAndroidNotifs(knownAndroidNotifs)
 -    {}
 -    // TODO: Feedback
+-private:
+-    QHash<int, uint> *mKnownAndroidNotifs;
+-};
+-
+-NotificationService::NotificationService(int index, QDBusConnection bus, QObject *parent) : Service(bus, index, NOTIF_UUID, parent)
+-{
+-    addCharacteristic(new NotificationsUpdateChrc(bus, 0, &mKnownAndroidNotifs, this));
+-    addCharacteristic(new NotificationsFeedbackChrc(bus, 1, &mKnownAndroidNotifs, this));
+-    QDBusConnection::sessionBus().connect(NOTIFICATIONS_SERVICE_NAME, NOTIFICATIONS_PATH_BASE,
+-        NOTIFICATIONS_MAIN_IFACE, "NotificationClosed", this, SLOT(NotificationClosed(uint, uint)));
+-}
+-
+-void NotificationService::NotificationClosed(uint replacesId, uint) {
+-    int id = mKnownAndroidNotifs.key(replacesId, 0);
+-    if(id)
+-        mKnownAndroidNotifs.remove(id);
+-}
+-
++class NotificationsFeedbackChrc : public Characteristic
++{
++    Q_OBJECT
++    Q_PROPERTY(QByteArray Value READ getValue NOTIFY valueChanged)
++public:
++    NotificationsFeedbackChrc(QDBusConnection bus, int index, QHash<int, uint> *knownAndroidNotifs, Service *service)
 +         : Characteristic(bus, index, NOTI_FDB_UUID, {"encrypt-authenticated-notify"}, service),
 +           mKnownAndroidNotifs(knownAndroidNotifs), m_notifying(false)
 +    {}
 +
 +    QByteArray getValue() const { return m_value; }
 +
++public slots:
++    bool FindPhone() { return sendFindPhone(); }
++    QByteArray ReadValue(QVariantMap) { return m_value; }
++    void StartNotify() { m_notifying = true; }
++    void StopNotify() { m_notifying = false; }
++
++private:
 +    bool sendFindPhone()
 +    {
 +        if (!m_notifying)
@@ -56,12 +64,6 @@ index 56278fa..d2c8a93 100644
 +        return true;
 +    }
 +
-+public slots:
-+    QByteArray ReadValue(QVariantMap) { return m_value; }
-+    void StartNotify() { m_notifying = true; }
-+    void StopNotify() { m_notifying = false; }
-+
-+private:
 +    void emitPropertiesChanged()
 +    {
 +        QDBusMessage message = QDBusMessage::createSignal(getPath().path(),
@@ -72,52 +74,51 @@ index 56278fa..d2c8a93 100644
 +        arguments << QVariant(GATT_CHRC_IFACE) << QVariant(changedProperties) << QVariant(QStringList());
 +        message.setArguments(arguments);
 +        if (!QDBusConnection::systemBus().send(message))
-+            qWarning() << "Failed to send find-phone BLE event";
++            fprintf(stderr, "Failed to send find-phone BLE event\n");
 +    }
 +
 +signals:
 +    void valueChanged();
 +
- private:
-     QHash<int, uint> *mKnownAndroidNotifs;
++private:
++    QHash<int, uint> *mKnownAndroidNotifs;
 +    QByteArray m_value;
 +    bool m_notifying;
- };
- 
- NotificationService::NotificationService(int index, QDBusConnection bus, QObject *parent) : Service(bus, index, NOTIF_UUID, parent)
- {
-     addCharacteristic(new NotificationsUpdateChrc(bus, 0, &mKnownAndroidNotifs, this));
--    addCharacteristic(new NotificationsFeedbackChrc(bus, 1, &mKnownAndroidNotifs, this));
-+    mFeedback = new NotificationsFeedbackChrc(bus, 1, &mKnownAndroidNotifs, this);
-+    addCharacteristic(mFeedback);
-@@ -119,6 +167,11 @@ NotificationService::NotificationService(int index, QDBusConnection bus, QObject *parent) : Service(bus, index, NOTIF_UUID, parent)
-         NOTIFICATIONS_MAIN_IFACE, "NotificationClosed", this, SLOT(NotificationClosed(uint, uint)));
- }
- 
-+bool NotificationService::FindPhone()
++};
++
++NotificationService::NotificationService(int index, QDBusConnection bus, QObject *parent) : Service(bus, index, NOTIF_UUID, parent)
 +{
-+    return mFeedback->sendFindPhone();
++    addCharacteristic(new NotificationsUpdateChrc(bus, 0, &mKnownAndroidNotifs, this));
++    addCharacteristic(new NotificationsFeedbackChrc(bus, 1, &mKnownAndroidNotifs, this));
++    QDBusConnection::sessionBus().connect(NOTIFICATIONS_SERVICE_NAME, NOTIFICATIONS_PATH_BASE,
++        NOTIFICATIONS_MAIN_IFACE, "NotificationClosed", this, SLOT(NotificationClosed(uint, uint)));
 +}
 +
- void NotificationService::NotificationClosed(uint replacesId, uint) {
-     int id = mKnownAndroidNotifs.key(replacesId, 0);
-     if(id)
++void NotificationService::NotificationClosed(uint replacesId, uint) {
++    int id = mKnownAndroidNotifs.key(replacesId, 0);
++    if(id)
++        mKnownAndroidNotifs.remove(id);
++}
++
++#include "notificationservice.moc"
++
 diff --git a/src/main.cpp b/src/main.cpp
-index ccf76d3..31111a2 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -31,10 +31,10 @@ int main(int argc, char **argv)
-         return 2;
-     }
+@@ -45,14 +45,2 @@
 -    /* if (!bus.registerService(SERVICE_NAME)) {
-+    if (!QDBusConnection::systemBus().registerService(SERVICE_NAME)) {
-         fprintf(stderr, "%s\n",
-                 qPrintable(QDBusConnection::systemBus().lastError().message()));
+-        fprintf(stderr, "%s\n",
+-                qPrintable(QDBusConnection::systemBus().lastError().message()));
 -        exit(1);
 -    } */
-+        return 1;
-+    }
- 
-     Application app;
-     Advertisement advert;
-     BlueZManager bm(app.getPath(), advert.getPath());
+-
+-    Application app;
+-    Advertisement advert;
+-    BlueZManager bm(app.getPath(), advert.getPath());
+-
+-    qcoreapp.exec();
+-    return 0;
+-}
+-
++
++
