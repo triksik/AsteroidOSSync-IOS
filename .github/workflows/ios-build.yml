@@ -10,13 +10,19 @@ on:
       - "ios/**"
       - ".github/workflows/ios-build.yml"
   workflow_dispatch:
+    inputs:
+      build_ipa:
+        description: "Package an unsigned iPhone IPA for manual testing"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +42,7 @@ jobs:
           build
 
       - name: Build unsigned iPhone app and package IPA
+        if: github.event_name == 'workflow_dispatch' && inputs.build_ipa
         run: |
           xcodebuild \
             -project ios/AsteroidOSSync.xcodeproj \
@@ -52,6 +59,7 @@ jobs:
           /usr/bin/zip -qr "$RUNNER_TEMP/AsteroidOSSync.ipa" Payload
 
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.build_ipa
         with:
           name: asteroid-ios-build
           path: |
@@ -59,3 +67,4 @@ jobs:
             ${{ runner.temp }}/AsteroidOSSync.ipa
           if-no-files-found: error
           retention-days: 7
+

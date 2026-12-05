@@ -10,6 +10,9 @@ struct ContentView: View {
     @AppStorage("selectedWatchName") private var selectedWatchName = ""
     @AppStorage("weatherLatitude") private var weatherLatitude = ""
     @AppStorage("weatherLongitude") private var weatherLongitude = ""
+    @AppStorage("weatherUseCurrentLocation") private var weatherUseCurrentLocation = true
+    @AppStorage("lastWeatherSyncTime") private var lastWeatherSyncTime = 0.0
+    @StateObject private var locationProvider = WeatherLocationProvider()
     @State private var weatherAPIKey = WeatherAPIKeyStore.load()
     @State private var showingWeatherSettings = false
     @State private var screenshotAlertMessage = ""
@@ -59,6 +62,7 @@ struct ContentView: View {
                 } else if !showingWatchDetails {
                     bluetooth.startScanning()
                 }
+                Task { await syncWeatherAutomaticallyIfNeeded() }
             }
             .onChange(of: bluetooth.availability) { availability in
                 if availability == .poweredOn, !showingWatchDetails {
@@ -71,11 +75,20 @@ struct ContentView: View {
                     if selectedWatchName.isEmpty {
                         selectedWatchName = bluetooth.activeWatchName.isEmpty ? "AsteroidOS watch" : bluetooth.activeWatchName
                     }
+                    if state == .connected {
+                        Task { await syncWeatherAutomaticallyIfNeeded() }
+                    }
                 case .idle, .scanning, .failed:
                     break
                 }
             }
-            .onChange(of: weatherAPIKey) { WeatherAPIKeyStore.save($0) }
+            .onChange(of: bluetooth.weatherAvailable) { available in
+                if available { Task { await syncWeatherAutomaticallyIfNeeded() } }
+            }
+            .onChange(of: weatherAPIKey) { key in
+                WeatherAPIKeyStore.save(key)
+                Task { await syncWeatherAutomaticallyIfNeeded() }
+            }
             .onChange(of: bluetooth.screenshotData) { data in
                 guard let data, let image = UIImage(data: data) else { return }
                 saveScreenshotToPhotos(image)
@@ -86,8 +99,11 @@ struct ContentView: View {
                 showingScreenshotAlert = true
             }
             .onChange(of: scenePhase) { phase in
-                if phase == .active, bluetooth.isTimeSyncEnabled, bluetooth.connectionState == .connected {
-                    bluetooth.synchronizeTime()
+                if phase == .active {
+                    if bluetooth.isTimeSyncEnabled, bluetooth.connectionState == .connected {
+                        bluetooth.synchronizeTime()
+                    }
+                    Task { await syncWeatherAutomaticallyIfNeeded() }
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
@@ -98,6 +114,17 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name.NSSystemTimeZoneDidChange)) { _ in
                 if bluetooth.isTimeSyncEnabled, bluetooth.connectionState == .connected {
                     bluetooth.synchronizeTime()
+                }
+            }
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(nanoseconds: 30 * 60 * 1_000_000_000)
+                    } catch {
+                        break
+                    }
+                    await syncWeatherAutomaticallyIfNeeded()
                 }
             }
             .sheet(isPresented: $showingWeatherSettings) {
@@ -269,12 +296,17 @@ struct ContentView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Latitude", text: $weatherLatitude)
-                        .keyboardType(.numbersAndPunctuation)
-                    TextField("Longitude", text: $weatherLongitude)
-                        .keyboardType(.numbersAndPunctuation)
+                    Toggle("Use current location", isOn: $weatherUseCurrentLocation)
+                    if !weatherUseCurrentLocation {
+                        TextField("Latitude", text: $weatherLatitude)
+                            .keyboardType(.numbersAndPunctuation)
+                        TextField("Longitude", text: $weatherLongitude)
+                            .keyboardType(.numbersAndPunctuation)
+                    }
                 } header: {
                     Text("Location")
+                } footer: {
+                    Text("Weather syncs when the watch connects and when AsteroidOS Sync returns to the foreground.")
                 }
 
                 Section {
@@ -354,16 +386,24 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func syncWeather() async {
+    private func syncWeather(showErrors: Bool = true) async {
         weatherIsLoading = true
         defer { weatherIsLoading = false }
-        guard let latitude = Double(weatherLatitude.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let longitude = Double(weatherLongitude.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            weatherAlertMessage = "Enter latitude and longitude for your weather location."
-            showingWeatherAlert = true
-            return
-        }
         do {
+            let latitude: Double
+            let longitude: Double
+            if weatherUseCurrentLocation {
+                let location = try await locationProvider.currentLocation()
+                latitude = location.coordinate.latitude
+                longitude = location.coordinate.longitude
+            } else {
+                guard let savedLatitude = Double(weatherLatitude.trimmingCharacters(in: .whitespacesAndNewlines)),
+                      let savedLongitude = Double(weatherLongitude.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                    throw WeatherForecastError.invalidCoordinates
+                }
+                latitude = savedLatitude
+                longitude = savedLongitude
+            }
             let payload = try await WeatherForecast.fetch(
                 latitude: latitude,
                 longitude: longitude,
@@ -373,15 +413,31 @@ struct ContentView: View {
                                         conditionIDs: payload.conditionIDs,
                                         minimumTemperatures: payload.minimumTemperatures,
                                         maximumTemperatures: payload.maximumTemperatures) else {
-                weatherAlertMessage = "Weather sync is not ready. Reconnect to the watch and try again."
-                showingWeatherAlert = true
+                if showErrors {
+                    weatherAlertMessage = "Weather sync is not ready. Reconnect to the watch and try again."
+                    showingWeatherAlert = true
+                }
                 return
             }
+            lastWeatherSyncTime = Date().timeIntervalSince1970
             showingWeatherSettings = false
         } catch {
-            weatherAlertMessage = error.localizedDescription
-            showingWeatherAlert = true
+            if showErrors {
+                weatherAlertMessage = error.localizedDescription
+                showingWeatherAlert = true
+            }
         }
+    }
+
+    @MainActor
+    private func syncWeatherAutomaticallyIfNeeded() async {
+        guard scenePhase == .active,
+              bluetooth.connectionState == .connected,
+              bluetooth.weatherAvailable,
+              !weatherIsLoading,
+              !weatherAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              Date().timeIntervalSince1970 - lastWeatherSyncTime >= 30 * 60 else { return }
+        await syncWeather()
     }
 }
 

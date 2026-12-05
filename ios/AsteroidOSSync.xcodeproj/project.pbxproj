@@ -11,6 +11,7 @@
 		A10000000000000000000003 /* AsteroidProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* AsteroidProtocol.swift */; };
 		A10000000000000000000004 /* AsteroidBluetoothClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* AsteroidBluetoothClient.swift */; };
 		A10000000000000000000005 /* WeatherForecast.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* WeatherForecast.swift */; };
+		A10000000000000000000006 /* WeatherLocationProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* WeatherLocationProvider.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -21,6 +22,7 @@
 		A20000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000006 /* AsteroidOSSync.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AsteroidOSSync.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000007 /* WeatherForecast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherForecast.swift; sourceTree = "<group>"; };
+		A20000000000000000000008 /* WeatherLocationProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherLocationProvider.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -53,6 +55,7 @@
 				A20000000000000000000003 /* AsteroidProtocol.swift */,
 				A20000000000000000000004 /* AsteroidBluetoothClient.swift */,
 				A20000000000000000000007 /* WeatherForecast.swift */,
+				A20000000000000000000008 /* WeatherLocationProvider.swift */,
 			);
 			path = Sources/AsteroidOSSyncKit;
 			sourceTree = "<group>";
@@ -118,6 +121,7 @@
 				A10000000000000000000003 /* AsteroidProtocol.swift in Sources */,
 				A10000000000000000000004 /* AsteroidBluetoothClient.swift in Sources */,
 				A10000000000000000000005 /* WeatherForecast.swift in Sources */,
+				A10000000000000000000006 /* WeatherLocationProvider.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
