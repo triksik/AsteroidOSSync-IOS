@@ -21,8 +21,19 @@ The first native iOS app slice is in place: foreground watch scanning and select
 | Media title/artist, playback state, play/pause/skip, volume | No general system-wide iOS equivalent for a BLE companion app | Android reads other apps’ media sessions and can control them. iOS remote-command APIs are for the app that owns the active Now Playing session; they do not let this companion enumerate/control arbitrary players. A separate supported accessory audio control path or integrations with specific media apps would be needed. |
 | Change iPhone ringer/silent mode when watch connects | No supported public API to read or change the iPhone’s hardware silent/ringer state | The Android feature that silences the phone and later restores its prior ringer mode cannot be ported. An in-app setting can only affect this app’s own behavior. |
 | Per-app notification settings | Apple’s notification forwarding setup and settings UI | The current Android app list is based on installed Android packages. iOS does not expose a general installed-app inventory; the system selection UI is the appropriate replacement if accessory notification forwarding is available. |
-| “Find” card / watch prompt | Keep as an explicit BLE message only if the watch protocol defines a useful action | The Android card currently posts a “phone is searching” notification to the watch; it does not locate or ring the watch. A true find-watch action needs a watch-side command and behavior. |
+| Find my watch | Implemented using the existing Notification Update characteristic | Sends the same replace-then-insert notification as Android. It makes the watch display/vibrate for the alert; it does not locate the watch or report its location. |
 | Stay connected after reboot / automatic startup | Core Bluetooth background mode and state restoration | Partial. iOS can wake an app for certain Bluetooth events, but does not support Android’s persistent foreground service or unrestricted boot receiver. Reconnect and scheduled sync are best effort. |
+
+## Requested feature status
+
+- **iPhone notifications on the watch:** use AsteroidOS's built-in ANCS support. The tester pairs the watch to iPhone through a BLE scanner/communication app; the iOS companion does not need notification-reading access or a relay service.
+- **Find my watch:** implemented through the stock notification GATT profile. The alert is not GPS tracking and does not provide a remote sounder.
+- **Find my phone:** requires a watch-to-phone command. The existing Notification Feedback characteristic is explicitly undocumented and has no agreed command, so the iOS app cannot safely interpret it yet. Define a command in the watch daemon and expose it to this app before adding a control.
+- **SSH over BLE and `.ipk` sideloading:** require a watch-side BLE-to-SSH transport and a secure package-install command, plus an iOS SSH client and installer. Bootstrap/update over the watch's existing USB or Wi-Fi SSH is approved. The service must be part of AsteroidOS or installed per watch image for broad coverage; it is not present in stock profiles.
+- **Answer calls and call audio:** iOS does not expose a general API for a companion app to control the iPhone's cellular call state or tap another app's call audio. A watch could act as a Bluetooth Hands-Free Profile (HFP) accessory at the operating-system level, but that needs watch-side Bluetooth/audio integration and compatible hardware; BLE GATT alone cannot provide call audio.
+- **Siri on the watch:** needs watch-side microphone/audio and a supported iPhone assistant trigger path. The current BLE sync protocol has none, and an iOS companion app cannot silently launch Siri or provide a general Siri remote-control API.
+
+These items stay out of the iOS UI until their watch-side protocol or system-level support exists. The first engineering prerequisite for the remote features is a documented, versioned watch-side bridge protocol, followed by its per-device packaging and an initial USB/Wi-Fi SSH installer.
 
 ## Recommended delivery order
 
