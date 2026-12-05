@@ -4,7 +4,7 @@ This repository contains the original Android application and an unofficial nati
 
 ## Port progress
 
-The first native iOS app slice is in place: foreground watch scanning and selection, saved-watch reconnect, battery notifications, time sync on connection/foreground/clock changes, screenshot transfer and Photos save, and manual five-day weather sync using the watch's existing characteristic encoding. Weather uses manually entered coordinates and a user-provided OpenWeather API key stored in Keychain. The hosted macOS/Xcode workflow successfully built the Simulator app and unsigned iPhone IPA (workflow run #2). The Simulator app has not been interactively exercised, and the iOS app has not yet been tested on a physical iPhone and AsteroidOS watch.
+The first native iOS app slice is in place: foreground watch scanning and selection, saved-watch reconnect, battery notifications, time sync on connection/foreground/clock changes, screenshot transfer and Photos save, and manual five-day weather sync using the watch's existing characteristic encoding. Weather uses manually entered coordinates and a user-provided OpenWeather API key stored in Keychain. The hosted macOS/Xcode workflow successfully built the Simulator app and unsigned iPhone IPA (workflow run #2). The iOS interface follows the original scan screen and selected-watch detail flow, with the original scan, connect/disconnect, unpair, weather, screenshot, and time-sync controls where they are supported on iOS. The scan and connection controls use Liquid Glass on iOS 26 and later. The Simulator app has not been interactively exercised, and the iOS app has not yet been tested on a physical iPhone and AsteroidOS watch.
 
 ## Feature mapping
 
