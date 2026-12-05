@@ -49,6 +49,7 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     @Published public private(set) var weatherAvailable = false
     @Published public private(set) var watchFinderAvailable = false
     @Published public private(set) var watchBridgeAvailable = false
+    public let bridgeDataReceived = PassthroughSubject<Data, Never>()
     @Published public private(set) var phoneFinderAvailable = false
     @Published public private(set) var phoneFinderRequestID: UUID?
     @Published public var isTimeSyncEnabled: Bool {
@@ -212,6 +213,23 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
         screenshotTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 45, execute: timeout)
         write(Data([0]), to: characteristic, on: peripheral)
+    }
+
+    /// Send opaque SSH stream bytes through the optional watch bridge.
+    /// Callers must use a real SSH implementation; this method only transports bytes.
+    public func sendBridgeData(_ data: Data) -> Bool {
+        guard data.count <= 1_048_576,
+              let peripheral = activePeripheral,
+              peripheral.state == .connected,
+              let characteristic = bridgeCharacteristics[CBUUID(string: AsteroidProtocol.Bridge.phoneToWatch)],
+              characteristic.properties.contains(.write) else { return false }
+        let chunkSize = max(1, peripheral.maximumWriteValueLength(for: .withResponse))
+        for start in stride(from: 0, to: data.count, by: chunkSize) {
+            let end = min(start + chunkSize, data.count)
+            enqueueWrite(data.subdata(in: start..<end), to: characteristic,
+                         failureMessage: "Could not send data to the watch bridge.")
+        }
+        return true
     }
 
     /// Push the current local clock value using the wire format used by Android.
@@ -530,6 +548,10 @@ extension AsteroidBluetoothClient: CBPeripheralDelegate {
                     CBUUID(string: AsteroidProtocol.Bridge.watchToPhone)
                 ]
                 watchBridgeAvailable = bridgeIDs.allSatisfy { bridgeCharacteristics[$0] != nil }
+                if characteristic.uuid == CBUUID(string: AsteroidProtocol.Bridge.watchToPhone),
+                   characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate) {
+                    peripheral.setNotifyValue(true, for: characteristic)
+                }
             } else if characteristic.uuid == CBUUID(string: AsteroidProtocol.Notification.feedback) {
                 guard characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate) else { continue }
                 phoneFinderAvailable = true
@@ -556,6 +578,8 @@ extension AsteroidBluetoothClient: CBPeripheralDelegate {
         } else if characteristic.uuid == CBUUID(string: AsteroidProtocol.Notification.feedback),
                   value.first == AsteroidProtocol.BridgeEvent.findPhone {
             phoneFinderRequestID = UUID()
+        } else if characteristic.uuid == CBUUID(string: AsteroidProtocol.Bridge.watchToPhone) {
+            bridgeDataReceived.send(value)
         }
     }
 
