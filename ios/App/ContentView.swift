@@ -86,7 +86,7 @@ struct ContentView: View {
             .onChange(of: bluetooth.weatherAvailable) { available in
                 if available { Task { await syncWeatherAutomaticallyIfNeeded() } }
             }
-            .onChange(of: bluetooth.watchBridgeAvailable) { available in
+            .onChange(of: bluetooth.phoneFinderAvailable) { available in
                 if available { PhoneFinderNotifications.shared.enableIfNeeded() }
             }
             .onChange(of: bluetooth.phoneFinderRequestID) { requestID in

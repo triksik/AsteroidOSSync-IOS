@@ -55,8 +55,10 @@ public enum AsteroidProtocol {
         public static let service = "0000A571-0000-0000-0000-00A57E401D05"
         public static let phoneToWatch = "0000A501-0000-0000-0000-00A57E401D05"
         public static let watchToPhone = "0000A502-0000-0000-0000-00A57E401D05"
-        public static let events = "0000A503-0000-0000-0000-00A57E401D05"
-        public static let findPhoneEvent: UInt8 = 0x01
+    }
+
+    public enum BridgeEvent {
+        public static let findPhone: UInt8 = 0x01
     }
 }
 

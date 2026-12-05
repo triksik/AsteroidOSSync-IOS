@@ -49,6 +49,7 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     @Published public private(set) var weatherAvailable = false
     @Published public private(set) var watchFinderAvailable = false
     @Published public private(set) var watchBridgeAvailable = false
+    @Published public private(set) var phoneFinderAvailable = false
     @Published public private(set) var phoneFinderRequestID: UUID?
     @Published public var isTimeSyncEnabled: Bool {
         didSet { UserDefaults.standard.set(isTimeSyncEnabled, forKey: Self.timeSyncPreferenceKey) }
@@ -170,6 +171,7 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
         weatherAvailable = false
         watchFinderAvailable = false
         watchBridgeAvailable = false
+        phoneFinderAvailable = false
         phoneFinderRequestID = nil
         screenshotData = nil
         screenshotProgress = nil
@@ -424,6 +426,7 @@ extension AsteroidBluetoothClient: CBCentralManagerDelegate {
             notificationUpdateCharacteristic = nil
             watchFinderAvailable = false
             watchBridgeAvailable = false
+            phoneFinderAvailable = false
             phoneFinderRequestID = nil
             bridgeCharacteristics.removeAll()
             screenshotAvailable = false
@@ -485,8 +488,7 @@ extension AsteroidBluetoothClient: CBPeripheralDelegate {
             } else if service.uuid == CBUUID(string: AsteroidProtocol.Bridge.service) {
                 characteristicUUIDs = [
                     CBUUID(string: AsteroidProtocol.Bridge.phoneToWatch),
-                    CBUUID(string: AsteroidProtocol.Bridge.watchToPhone),
-                    CBUUID(string: AsteroidProtocol.Bridge.events)
+                    CBUUID(string: AsteroidProtocol.Bridge.watchToPhone)
                 ]
             } else {
                 continue
@@ -520,20 +522,18 @@ extension AsteroidBluetoothClient: CBPeripheralDelegate {
                 notificationUpdateCharacteristic = characteristic
                 watchFinderAvailable = true
             } else if [AsteroidProtocol.Bridge.phoneToWatch,
-                       AsteroidProtocol.Bridge.watchToPhone,
-                       AsteroidProtocol.Bridge.events]
+                       AsteroidProtocol.Bridge.watchToPhone]
                 .contains(characteristic.uuid.uuidString.uppercased()) {
                 bridgeCharacteristics[characteristic.uuid] = characteristic
-                if characteristic.uuid == CBUUID(string: AsteroidProtocol.Bridge.events),
-                   characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate) {
-                    peripheral.setNotifyValue(true, for: characteristic)
-                }
                 let bridgeIDs = [
                     CBUUID(string: AsteroidProtocol.Bridge.phoneToWatch),
-                    CBUUID(string: AsteroidProtocol.Bridge.watchToPhone),
-                    CBUUID(string: AsteroidProtocol.Bridge.events)
+                    CBUUID(string: AsteroidProtocol.Bridge.watchToPhone)
                 ]
                 watchBridgeAvailable = bridgeIDs.allSatisfy { bridgeCharacteristics[$0] != nil }
+            } else if characteristic.uuid == CBUUID(string: AsteroidProtocol.Notification.feedback) {
+                guard characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate) else { continue }
+                phoneFinderAvailable = true
+                peripheral.setNotifyValue(true, for: characteristic)
             } else if [AsteroidProtocol.Weather.city,
                        AsteroidProtocol.Weather.conditionIDs,
                        AsteroidProtocol.Weather.minimumTemperatures,
@@ -553,8 +553,8 @@ extension AsteroidBluetoothClient: CBPeripheralDelegate {
             batteryLevel = Int(level)
         } else if characteristic.uuid == CBUUID(string: AsteroidProtocol.Screenshot.content) {
             receiveScreenshotChunk(value)
-        } else if characteristic.uuid == CBUUID(string: AsteroidProtocol.Bridge.events),
-                  value.first == AsteroidProtocol.Bridge.findPhoneEvent {
+        } else if characteristic.uuid == CBUUID(string: AsteroidProtocol.Notification.feedback),
+                  value.first == AsteroidProtocol.BridgeEvent.findPhone {
             phoneFinderRequestID = UUID()
         }
     }

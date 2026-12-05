@@ -11,19 +11,14 @@ Use the AsteroidOS custom UUID base:
 - Bridge Service: `0000A571-0000-0000-0000-00A57E401D05`
 - Phone-to-watch stream (write with response): `0000A501-0000-0000-0000-00A57E401D05`
 - Watch-to-phone stream (notify): `0000A502-0000-0000-0000-00A57E401D05`
-- Watch events (indicate): `0000A503-0000-0000-0000-00A57E401D05`
 
-All characteristics require authenticated encryption at the BLE link layer. GATT writes and notifications carry opaque bytes. Each GATT value is one consecutive segment of its direction's byte stream; the client and server must reassemble writes/notifications in order. Write-with-response provides backpressure. A session is closed when the BLE connection drops.
+The SSH stream characteristics require authenticated encryption at the BLE link layer. Find-phone events use the existing AsteroidOS Notification Feedback characteristic (`00009002-0000-0000-0000-00A57E401D05`). GATT writes and notifications carry opaque bytes. Each GATT value is one consecutive segment of its direction's byte stream; the client and server must reassemble writes/notifications in order. Write-with-response provides backpressure. A session is closed when the BLE connection drops.
 
 The SSH protocol itself provides user authentication, confidentiality, integrity, host identity, and terminal/package commands. The bridge must forward the stream only to the watch's loopback SSH server on port 22; it must not expose arbitrary TCP forwarding.
 
-## Event messages
+## Find-phone event
 
-The Watch Events characteristic sends one UTF-8 line per event:
-
-- A one-byte value `0x01` asks the phone to emit a find-phone alert.
-
-Unknown event values are ignored. Events never contain notification content, credentials, or shell commands.
+The watch sends one byte, `0x01`, through the Notification Feedback characteristic when the user asks to find the phone. The iPhone emits a local alert only after the user grants notification permission. Unknown event values are ignored.
 
 ## Package installation
 
