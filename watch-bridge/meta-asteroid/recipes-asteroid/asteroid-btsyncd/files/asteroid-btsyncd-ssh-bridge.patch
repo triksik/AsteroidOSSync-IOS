@@ -1,0 +1,266 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -19,1 +19,1 @@
+-find_package(Qt6 REQUIRED COMPONENTS Core DBus)
++find_package(Qt6 REQUIRED COMPONENTS Core DBus Network)
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -1,3 +1,4 @@
+ set(
+ 	SRC
++	bridgeservice.cpp
+ 	main.cpp
+@@ -19,3 +20,4 @@
+ set(
+ 	HEADERS
++	bridgeservice.h
+ 	notificationservice.h
+@@ -41,5 +43,6 @@
+ target_link_libraries(
+ 	asteroid-btsyncd
+ 	PRIVATE
+ 		Qt6::Core
+ 		Qt6::DBus
++		Qt6::Network
+diff --git a/src/common.h b/src/common.h
+--- a/src/common.h
++++ b/src/common.h
+@@ -72,4 +72,8 @@
+ #define TIME_UUID         "00005071-0000-0000-0000-00A57E401D05"
+ #define TIME_SET_UUID     "00005001-0000-0000-0000-00A57E401D05"
+ 
++#define SSH_BRIDGE_UUID   "0000A571-0000-0000-0000-00A57E401D05"
++#define SSH_PHONE_TX_UUID "0000A501-0000-0000-0000-00A57E401D05"
++#define SSH_PHONE_RX_UUID "0000A502-0000-0000-0000-00A57E401D05"
++
+ #endif // COMMON_H
+diff --git a/src/application.cpp b/src/application.cpp
+--- a/src/application.cpp
++++ b/src/application.cpp
+@@ -21,5 +21,6 @@
+ #include "batteryservice.h"
+ #include "screenshotservice.h"
+ #include "timeservice.h"
++#include "bridgeservice.h"
+ 
+ #include <QDBusMetaType>
+@@ -35,5 +36,6 @@
+     addService(new BatteryService(3, bus));
+     addService(new ScreenshotService(4, bus));
+     addService(new TimeService(5, bus));
++    addService(new BridgeService(6, bus));
+ 
+     qDBusRegisterMetaType<InterfaceList>();
+diff --git a/src/bridgeservice.h b/src/bridgeservice.h
+new file mode 100644
+--- /dev/null
++++ b/src/bridgeservice.h
+@@ -0,0 +1,21 @@
++/*
++ * Copyright (C) 2026 AsteroidOSSync-IOS contributors
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ */
++
++#ifndef BRIDGESERVICE_H
++#define BRIDGESERVICE_H
++
++#include "service.h"
++
++class BridgeService : public Service
++{
++public:
++    explicit BridgeService(unsigned int index, QDBusConnection bus, QObject *parent = nullptr);
++};
++
++#endif // BRIDGESERVICE_H
+diff --git a/src/bridgeservice.cpp b/src/bridgeservice.cpp
+new file mode 100644
+--- /dev/null
++++ b/src/bridgeservice.cpp
+@@ -0,0 +1,180 @@
++/*
++ * Copyright (C) 2026 AsteroidOSSync-IOS contributors
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ */
++
++#include "bridgeservice.h"
++
++#include <QDBusMessage>
++#include <QHostAddress>
++#include <QTcpSocket>
++#include <QTimer>
++
++namespace {
++constexpr qsizetype MaxQueuedBytes = 64 * 1024;
++constexpr qsizetype NotificationChunkBytes = 20;
++
++class BridgeSession : public QObject
++{
++    Q_OBJECT
++public:
++    explicit BridgeSession(QObject *parent = nullptr) : QObject(parent), m_socket(new QTcpSocket(this))
++    {
++        m_socket->setReadBufferSize(MaxQueuedBytes);
++        connect(m_socket, &QTcpSocket::connected, this, [this]() {
++            if (!m_pendingWrite.isEmpty()) {
++                m_socket->write(m_pendingWrite);
++                m_pendingWrite.clear();
++            }
++        });
++        connect(m_socket, &QTcpSocket::readyRead, this, [this]() {
++            m_idleTimer.start();
++            emit dataAvailable();
++        });
++        connect(m_socket, &QTcpSocket::disconnected, this, [this]() { reset(); });
++        connect(m_socket, &QTcpSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
++            reset();
++        });
++        m_idleTimer.setSingleShot(true);
++        m_idleTimer.setInterval(30000);
++        connect(&m_idleTimer, &QTimer::timeout, this, [this]() { reset(); });
++    }
++
++    void writeFromPhone(const QByteArray &value, const QVariantMap &options)
++    {
++        const QDBusObjectPath device = options.value(QStringLiteral("device")).value<QDBusObjectPath>();
++        if (device.path().isEmpty() || value.isEmpty() || value.size() > 512)
++            return;
++
++        if (m_device.isEmpty()) {
++            m_device = device.path();
++            m_socket->connectToHost(QHostAddress::LocalHost, 22);
++            m_idleTimer.start();
++        }
++        if (m_device != device.path())
++            return;
++
++        const qsizetype queued = m_pendingWrite.size() + m_socket->bytesToWrite();
++        if (queued + value.size() > MaxQueuedBytes) {
++            reset();
++            return;
++        }
++        if (m_socket->state() == QAbstractSocket::ConnectedState)
++            m_socket->write(value);
++        else if (m_socket->state() == QAbstractSocket::ConnectingState ||
++                 m_socket->state() == QAbstractSocket::HostLookupState)
++            m_pendingWrite.append(value);
++        else
++            reset();
++        m_idleTimer.start();
++    }
++
++    QByteArray readForPhone()
++    {
++        return m_socket->read(NotificationChunkBytes);
++    }
++
++signals:
++    void dataAvailable();
++
++private:
++    void reset()
++    {
++        m_idleTimer.stop();
++        m_device.clear();
++        m_pendingWrite.clear();
++        if (m_socket->state() != QAbstractSocket::UnconnectedState)
++            m_socket->abort();
++    }
++
++    QTcpSocket *m_socket;
++    QTimer m_idleTimer;
++    QString m_device;
++    QByteArray m_pendingWrite;
++};
++
++class BridgePhoneToWatchChrc : public Characteristic
++{
++public:
++    BridgePhoneToWatchChrc(QDBusConnection bus, unsigned int index, BridgeSession *session, Service *service)
++      : Characteristic(bus, index, SSH_PHONE_TX_UUID, {"encrypt-authenticated-write"}, service, service),
++        m_session(session) {}
++
++public slots:
++    void WriteValue(QByteArray value, QVariantMap options) override
++    {
++        m_session->writeFromPhone(value, options);
++    }
++
++private:
++    BridgeSession *m_session;
++};
++
++class BridgeWatchToPhoneChrc : public Characteristic
++{
++    Q_OBJECT
++    Q_PROPERTY(QByteArray Value READ getValue NOTIFY valueChanged)
++public:
++    BridgeWatchToPhoneChrc(QDBusConnection bus, unsigned int index, BridgeSession *session, Service *service)
++      : Characteristic(bus, index, SSH_PHONE_RX_UUID, {"encrypt-authenticated-notify"}, service, service),
++        m_session(session), m_notifying(false)
++    {
++        connect(m_session, &BridgeSession::dataAvailable, this, &BridgeWatchToPhoneChrc::sendAvailable);
++    }
++
++    QByteArray getValue() const { return m_value; }
++
++public slots:
++    QByteArray ReadValue(QVariantMap) override { return m_value; }
++    void StartNotify() override
++    {
++        m_notifying = true;
++        sendAvailable();
++    }
++    void StopNotify() override { m_notifying = false; }
++
++private slots:
++    void sendAvailable()
++    {
++        if (!m_notifying)
++            return;
++        while (true) {
++            const QByteArray chunk = m_session->readForPhone();
++            if (chunk.isEmpty())
++                break;
++            m_value = chunk;
++            emit valueChanged();
++            QDBusMessage message = QDBusMessage::createSignal(getPath().path(),
++                "org.freedesktop.DBus.Properties", "PropertiesChanged");
++            QVariantMap changedProperties;
++            changedProperties.insert(QStringLiteral("Value"), QVariant(m_value));
++            QList<QVariant> arguments;
++            arguments << QVariant(GATT_CHRC_IFACE) << QVariant(changedProperties) << QVariant(QStringList());
++            message.setArguments(arguments);
++            QDBusConnection::systemBus().send(message);
++        }
++    }
++
++signals:
++    void valueChanged();
++
++private:
++    BridgeSession *m_session;
++    QByteArray m_value;
++    bool m_notifying;
++};
++}
++
++BridgeService::BridgeService(unsigned int index, QDBusConnection bus, QObject *parent)
++    : Service(bus, index, SSH_BRIDGE_UUID, parent)
++{
++    auto *session = new BridgeSession(this);
++    addCharacteristic(new BridgePhoneToWatchChrc(bus, 0, session, this));
++    addCharacteristic(new BridgeWatchToPhoneChrc(bus, 1, session, this));
++}
++
++#include "bridgeservice.moc"
