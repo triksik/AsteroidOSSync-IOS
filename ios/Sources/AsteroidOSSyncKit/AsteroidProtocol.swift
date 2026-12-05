@@ -44,5 +44,11 @@ public enum AsteroidProtocol {
         public static let minimumTemperatures = "00008003-0000-0000-0000-00A57E401D05"
         public static let maximumTemperatures = "00008004-0000-0000-0000-00A57E401D05"
     }
+
+    public enum Notification {
+        public static let service = "00009071-0000-0000-0000-00A57E401D05"
+        public static let update = "00009001-0000-0000-0000-00A57E401D05"
+        public static let feedback = "00009002-0000-0000-0000-00A57E401D05"
+    }
 }
 

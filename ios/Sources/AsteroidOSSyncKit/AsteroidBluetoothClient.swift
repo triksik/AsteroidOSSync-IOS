@@ -47,6 +47,7 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     @Published public private(set) var screenshotProgress: Double?
     @Published public private(set) var screenshotError: String?
     @Published public private(set) var weatherAvailable = false
+    @Published public private(set) var watchFinderAvailable = false
     @Published public var isTimeSyncEnabled: Bool {
         didSet { UserDefaults.standard.set(isTimeSyncEnabled, forKey: Self.timeSyncPreferenceKey) }
     }
@@ -59,6 +60,7 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     private var shouldReconnect = true
     private var timeCharacteristic: CBCharacteristic?
     private var screenshotRequestCharacteristic: CBCharacteristic?
+    private var notificationUpdateCharacteristic: CBCharacteristic?
     private var weatherCharacteristics: [CBUUID: CBCharacteristic] = [:]
     private var screenshotExpectedSize: Int?
     private var screenshotBuffer = Data()
@@ -166,6 +168,19 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
         screenshotData = nil
         screenshotProgress = nil
         weatherCharacteristics.removeAll()
+        notificationUpdateCharacteristic = nil
+    }
+
+    /// Ask the watch to show AsteroidOS Sync's stock "find my watch" alert.
+    /// This is a notification on the watch, not location tracking.
+    public func findWatch() {
+        guard let characteristic = notificationUpdateCharacteristic else { return }
+        // Android serializes this Java Int as signed decimal in the XML.
+        let id = "-1518444515"
+        let notification = "<insert><id>\\(id)</id><pn>org.asteroidos.sync.findmywatch</pn><vb>normal</vb><an>AsteroidOS Sync</an><ai>ios-watch-vibrating</ai><su>Watch finder</su><bo>The phone is searching for you!</bo></insert>"
+        let remove = "<removed><id>\\(id)</id></removed>"
+        enqueueWrite(Data(remove.utf8), to: characteristic, failureMessage: "Could not send the watch finder alert.")
+        enqueueWrite(Data(notification.utf8), to: characteristic, failureMessage: "Could not send the watch finder alert.")
     }
 
     /// Ask the watch to send its current screenshot using the existing GATT protocol.
@@ -224,7 +239,8 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
             CBUUID(string: AsteroidProtocol.Battery.service),
             CBUUID(string: AsteroidProtocol.Time.service),
             CBUUID(string: AsteroidProtocol.Screenshot.service),
-            CBUUID(string: AsteroidProtocol.Weather.service)
+            CBUUID(string: AsteroidProtocol.Weather.service),
+            CBUUID(string: AsteroidProtocol.Notification.service)
         ])
     }
 
@@ -397,6 +413,8 @@ extension AsteroidBluetoothClient: CBCentralManagerDelegate {
             timeCharacteristic = nil
             batteryLevel = nil
             screenshotRequestCharacteristic = nil
+            notificationUpdateCharacteristic = nil
+            watchFinderAvailable = false
             screenshotAvailable = false
             weatherCharacteristics.removeAll()
             weatherAvailable = false
@@ -448,6 +466,11 @@ extension AsteroidBluetoothClient: CBPeripheralDelegate {
                     CBUUID(string: AsteroidProtocol.Weather.minimumTemperatures),
                     CBUUID(string: AsteroidProtocol.Weather.maximumTemperatures)
                 ]
+            } else if service.uuid == CBUUID(string: AsteroidProtocol.Notification.service) {
+                characteristicUUIDs = [
+                    CBUUID(string: AsteroidProtocol.Notification.update),
+                    CBUUID(string: AsteroidProtocol.Notification.feedback)
+                ]
             } else {
                 continue
             }
@@ -475,6 +498,10 @@ extension AsteroidBluetoothClient: CBPeripheralDelegate {
                 screenshotAvailable = true
             } else if characteristic.uuid == CBUUID(string: AsteroidProtocol.Screenshot.content) {
                 peripheral.setNotifyValue(true, for: characteristic)
+            } else if characteristic.uuid == CBUUID(string: AsteroidProtocol.Notification.update) {
+                guard characteristic.properties.contains(.write) || characteristic.properties.contains(.writeWithoutResponse) else { continue }
+                notificationUpdateCharacteristic = characteristic
+                watchFinderAvailable = true
             } else if [AsteroidProtocol.Weather.city,
                        AsteroidProtocol.Weather.conditionIDs,
                        AsteroidProtocol.Weather.minimumTemperatures,

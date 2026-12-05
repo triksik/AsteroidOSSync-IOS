@@ -239,6 +239,14 @@ struct ContentView: View {
                         .disabled(!bluetooth.screenshotAvailable || bluetooth.screenshotProgress != nil)
                     }
 
+                    if bluetooth.watchFinderAvailable {
+                        Section {
+                            Button(action: bluetooth.findWatch) {
+                                Label("Find my watch", systemImage: "applewatch.radiowaves.left.and.right")
+                            }
+                        }
+                    }
+
                     Section {
                         Toggle(isOn: $bluetooth.isTimeSyncEnabled) {
                             Label("Synchronize time", systemImage: "clock")
