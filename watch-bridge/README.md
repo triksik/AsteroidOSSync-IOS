@@ -6,7 +6,7 @@ This folder contains a first watch-side feature source slice and a draft SSH bri
 
 The iOS client subscribes to AsteroidOS's existing Notification Feedback characteristic and turns the one-byte `0x01` event into a local notification. The watch-side daemon patch defines the matching `FindPhone` D-Bus method, and the launcher app `find-phone/` invokes it. Launching the watch app sends the event; it does not alter the stock AsteroidOS launcher or UI.
 
-The daemon patch applies to AsteroidOS `asteroid-btsyncd` commit `e14fbcd9a157f0988204e874b03f6f800f89d645`. The included meta-asteroid bbappend adds the patch at build time. Add the `watch-bridge/meta-asteroid` directory as an OpenEmbedded layer and build `asteroid-btsyncd`. Build the QML app with the AsteroidOS Qt 6 SDK. The package recipe and tested `.ipk` artifacts are still pending; this repository currently contains source only.
+The daemon patch applies to AsteroidOS `asteroid-btsyncd` commit `e14fbcd9a157f0988204e874b03f6f800f89d645`. The included meta-asteroid bbappend adds the patch at build time. Add the `watch-bridge/meta-asteroid` directory as an OpenEmbedded layer and build `asteroid-btsyncd` and `asteroid-find-phone`. The app recipe produces a device-specific `.ipk`; no package is built or released from this repo yet.
 
 The iPhone must have AsteroidOS Sync running and notifications allowed when the watch app requests the phone finder. Local alerts depend on the user's iOS notification permission.
 
@@ -16,4 +16,4 @@ See [PROTOCOL.md](PROTOCOL.md) for the versioned GATT/SSH/package design. The SS
 
 ## Compatibility
 
-A repository branch is not an AsteroidOS watch image. The daemon patch and app package must be built and checked for each supported AsteroidOS release/device image before claiming compatibility.
+The OpenEmbedded recipes build for the selected watch image, but each AsteroidOS release/device image still needs a build and hardware check before compatibility can be claimed.
