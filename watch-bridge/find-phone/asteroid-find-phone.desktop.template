@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Categories=Applications;
+Exec=asteroid-find-phone
+Icon=ios-phone-portrait
+X-Asteroid-Center-Color=#176b83
+X-Asteroid-Outer-Color=#082c3b
