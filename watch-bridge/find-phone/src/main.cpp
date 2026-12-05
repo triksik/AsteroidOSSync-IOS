@@ -38,7 +38,7 @@ public:
             return;
         }
 
-        setStatus(QStringLiteral("Your iPhone is ringing."));
+        setStatus(QStringLiteral("Find-phone alert sent."));
     }
 
 signals:
