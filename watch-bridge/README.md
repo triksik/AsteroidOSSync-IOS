@@ -10,9 +10,9 @@ The daemon patch applies to AsteroidOS `asteroid-btsyncd` commit `e14fbcd9a157f0
 
 The iPhone must have AsteroidOS Sync running and notifications allowed when the watch app requests the phone finder. Local alerts depend on the user's iOS notification permission.
 
-## SSH bridge
+## SSH bridge and app installation
 
-See [PROTOCOL.md](PROTOCOL.md) for the versioned GATT/SSH/package design. The SSH daemon relay and iOS SSH client are not implemented yet; the reserved GATT UUIDs should not be advertised until both ends are ready.
+The iOS client now discovers the reserved GATT service and exposes a bounded byte-stream transport (`sendBridgeData` and `bridgeDataReceived`). This is only transport plumbing. The watch-side SSH daemon relay, an SSH client with host-key verification, bootstrap flow, and the confirmed `.ipk` upload/install path are still unfinished. Do not treat these as available features or install packages from this draft. See [PROTOCOL.md](PROTOCOL.md) for the intended contract.
 
 ## Compatibility
 
