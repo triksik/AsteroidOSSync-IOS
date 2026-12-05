@@ -3,6 +3,7 @@
 import SwiftUI
 import UIKit
 import Photos
+import UserNotifications
 
 struct ContentView: View {
     @ObservedObject var bluetooth: AsteroidBluetoothClient
@@ -84,6 +85,13 @@ struct ContentView: View {
             }
             .onChange(of: bluetooth.weatherAvailable) { available in
                 if available { Task { await syncWeatherAutomaticallyIfNeeded() } }
+            }
+            .onChange(of: bluetooth.watchBridgeAvailable) { available in
+                if available { PhoneFinderNotifications.shared.enableIfNeeded() }
+            }
+            .onChange(of: bluetooth.phoneFinderRequestID) { requestID in
+                guard requestID != nil else { return }
+                PhoneFinderNotifications.shared.playAlert()
             }
             .onChange(of: weatherAPIKey) { key in
                 WeatherAPIKeyStore.save(key)
@@ -446,6 +454,34 @@ struct ContentView: View {
               !weatherAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               Date().timeIntervalSince1970 - lastWeatherSyncTime >= 30 * 60 else { return }
         await syncWeather()
+    }
+}
+
+private final class PhoneFinderNotifications: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = PhoneFinderNotifications()
+
+    func enableIfNeeded() {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .notDetermined else { return }
+            center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
+    }
+
+    func playAlert() {
+        let content = UNMutableNotificationContent()
+        content.title = "Find my phone"
+        content.body = "Your AsteroidOS watch is looking for you."
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                               willPresent notification: UNNotification,
+                               withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
     }
 }
 

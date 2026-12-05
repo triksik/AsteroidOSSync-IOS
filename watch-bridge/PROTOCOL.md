@@ -21,9 +21,9 @@ The SSH protocol itself provides user authentication, confidentiality, integrity
 
 The Watch Events characteristic sends one UTF-8 line per event:
 
-- `ASTEROID-SYNC/1 FIND_PHONE` — the watch asks the phone to emit a find-phone alert.
+- A one-byte value `0x01` asks the phone to emit a find-phone alert.
 
-Unknown or malformed lines are ignored. Events never contain notification content, credentials, or shell commands.
+Unknown event values are ignored. Events never contain notification content, credentials, or shell commands.
 
 ## Package installation
 
