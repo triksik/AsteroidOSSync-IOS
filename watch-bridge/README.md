@@ -38,7 +38,7 @@ AsteroidOS receives iPhone notifications through its native ANCS support; the iO
 
 An additional daemon and launcher patch exposes the positive and negative actions advertised by an iPhone's ANCS call notification as watch notification buttons. Choosing an action sends ANCS Perform Notification Action to iOS; Apple's specification says these actions may answer or decline an incoming call. The patch has not yet been built or checked on a device. [Apple ANCS specification](https://developer.apple.com/library/archive/documentation/CoreBluetooth/Reference/AppleNotificationCenterServiceSpecification/Specification/Specification.html)
 
-This adds call control only. Audio on the watch still needs a working Bluetooth Hands-Free Profile route and watch microphone/speaker support. AsteroidOS defaults Bluetooth to BLE-only, so enabling classic Bluetooth and audio routing needs a device-image change and model-specific validation. Siri remains unimplemented; it needs the audio path plus a supported hands-free voice-assistant trigger.
+This adds call control only. Audio on the watch still needs a working Bluetooth Hands-Free Profile route and watch microphone/speaker support. AsteroidOS defaults Bluetooth to BLE-only, so enabling classic Bluetooth and audio routing needs a device-image change and model-specific validation. Siri remains unimplemented; it needs the audio path plus a supported hands-free voice-assistant trigger. The Pixel Watch 2 (`aurora`) is a candidate for the first HFP/Siri feasibility study because AsteroidOS lists Bluetooth, microphone, and speaker as good on that model; this does not establish HFP or Siri support ([AsteroidOS feature list](https://asteroidos.org/watches/features/)).
 
 ## Compatibility
 
