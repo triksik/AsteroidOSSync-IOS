@@ -228,11 +228,10 @@ new file mode 100644
 +    {
 +        if (!m_notifying)
 +            return;
-+        while (true) {
-+            const QByteArray chunk = m_session->readForPhone();
-+            if (chunk.isEmpty())
-+                break;
-+            m_value = chunk;
++        const QByteArray chunk = m_session->readForPhone();
++        if (chunk.isEmpty())
++            return;
++        m_value = chunk;
 +            emit valueChanged();
 +            QDBusMessage message = QDBusMessage::createSignal(getPath().path(),
 +                "org.freedesktop.DBus.Properties", "PropertiesChanged");
@@ -241,8 +240,10 @@ new file mode 100644
 +            QList<QVariant> arguments;
 +            arguments << QVariant(GATT_CHRC_IFACE) << QVariant(changedProperties) << QVariant(QStringList());
 +            message.setArguments(arguments);
-+            QDBusConnection::systemBus().send(message);
-+        }
++        QDBusConnection::systemBus().send(message);
++        // Space indication values so BlueZ does not accumulate a large queue
++        // while it waits for the phone to confirm each ATT indication.
++        QTimer::singleShot(10, this, &BridgeWatchToPhoneChrc::sendAvailable);
 +    }
 +
 +signals:
