@@ -6,7 +6,23 @@ This folder contains the Find Phone watch app and an experimental SSH-over-BLE b
 
 The iOS client subscribes to AsteroidOS's existing Notification Feedback characteristic and turns the one-byte `0x01` event into a local notification. The watch-side daemon patch defines the matching `FindPhone` D-Bus method, and the launcher app `find-phone/` invokes it. Launching the watch app sends the event; it does not alter the stock AsteroidOS launcher or UI.
 
-The patch targets AsteroidOS `asteroid-btsyncd` commit `e14fbcd9a157f0988204e874b03f6f800f89d645`; it has not yet been applied or built against that source. The included meta-asteroid bbappend adds it at build time. Add `watch-bridge/meta-asteroid` as an OpenEmbedded layer and build `asteroid-btsyncd` and `asteroid-find-phone` for one selected watch image. The app recipe produces a device-specific `.ipk`; this repository does not currently build or release that package.
+The daemon patches target AsteroidOS `asteroid-btsyncd` commit `e14fbcd9a157f0988204e874b03f6f800f89d645`; their existing source hunks match that revision, but no AsteroidOS build has been run. The meta-asteroid bbappends apply them during package builds.
+
+### Build the watch packages
+
+Use AsteroidOS's [build instructions](https://wiki.asteroidos.org/index.php/Building_AsteroidOS) and the codename for the watch being targeted. From the AsteroidOS source checkout, prepare its build directory:
+
+```sh
+. ./prepare-build.sh <watch-codename>
+```
+
+Add the absolute path to this repository's `watch-bridge/meta-asteroid` directory to `build/conf/bblayers.conf`, then build the patched daemon, launcher, and Find Phone app from the `build` directory:
+
+```sh
+bitbake asteroid-btsyncd asteroid-launcher asteroid-find-phone
+```
+
+The resulting `.ipk` files are placed under `build/tmp/deploy/ipk/<target-architecture>/`. Build and install them for the same watch image. This repository does not build, publish, or release watch packages.
 
 The iPhone must have AsteroidOS Sync running and notifications allowed when the watch app requests the phone finder. Local alerts depend on the user's iOS notification permission.
 
@@ -14,7 +30,7 @@ The iPhone must have AsteroidOS Sync running and notifications allowed when the 
 
 The iOS client includes a pinned SSH client, a Wi-Fi bootstrap connection, and a confirmed `.ipk` upload/install path. The Wi-Fi route lets a tester install the bridge package using the watch's existing SSH access. The SSH fingerprint must be compared with the fingerprint from a trusted USB/Wi-Fi SSH session before approval. After installing the daemon package and restarting Bluetooth/the watch, reconnect in the app and use the BLE route. The same SSH host-key pin is used for Wi-Fi and BLE for that paired watch.
 
-The watch patch adds a custom authenticated BLE GATT service and relays its byte stream to the watch's local SSH server. It is still an experimental patch: it has not been applied to the pinned upstream daemon source, built into an image, or checked on hardware. The app installer runs a fixed opkg install command against the selected .ipk; use a package built for that watch image and an SSH account permitted to install packages. It does not sideload iOS IPA files.
+The watch patch adds a custom authenticated BLE GATT service and relays its byte stream to the watch's local SSH server. It is still experimental: the bbappend applies it during the package build, but no patched daemon package or image has been built and no hardware check has been done. The app installer runs a fixed opkg install command against the selected .ipk; use a package built for that watch image and an SSH account permitted to install packages. It does not sideload iOS IPA files.
 
 ## Notifications, calls, and Siri
 
