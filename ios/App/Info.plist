@@ -22,6 +22,8 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>AsteroidOS Sync uses Bluetooth to find and connect to your AsteroidOS watch.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>AsteroidOS Sync connects to your watch over your local Wi-Fi network during bridge setup.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>AsteroidOS Sync uses your current location to fetch the weather forecast for your watch.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

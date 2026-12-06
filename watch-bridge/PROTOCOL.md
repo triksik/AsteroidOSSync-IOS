@@ -2,7 +2,7 @@
 
 Status: draft for the first watch-side implementation.
 
-The bridge extends the existing AsteroidOS BLE connection. It does not replace the stock notification, weather, battery, screenshot, or time services. The phone must only expose SSH/package controls after the watch reports this service.
+The bridge extends the existing AsteroidOS BLE connection. It does not replace the stock notification, weather, battery, screenshot, or time services. The phone exposes the BLE SSH/package route only after the watch reports this service. It may show Wi-Fi bootstrap controls while the watch is connected over Bluetooth but this service is absent.
 
 ## BLE service
 
@@ -26,7 +26,7 @@ The iPhone selects a local `.ipk`, uploads it to a fixed temporary path through 
 
 ## Bootstrap and compatibility
 
-The BLE bridge is not in stock AsteroidOS images. The first bridge package is installed and updated over the watch's existing USB or Wi-Fi SSH service. The iPhone must hide bridge controls when the service is absent. Package builds and tested compatibility are tracked per AsteroidOS release/device image; a shared protocol UUID does not guarantee every watch image contains the bridge.
+The BLE bridge is not in stock AsteroidOS images. The first bridge package is installed and updated over the watch's existing USB or Wi-Fi SSH service. The iPhone must hide BLE SSH controls when the service is absent, while allowing the Wi-Fi bootstrap route so the user can install the bridge package. Package builds and tested compatibility are tracked per AsteroidOS release/device image; a shared protocol UUID does not guarantee every watch image contains the bridge.
 
 ## Call audio and Siri
 

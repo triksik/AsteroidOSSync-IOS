@@ -6,7 +6,7 @@ The upstream project is the Android app [AsteroidOS/AsteroidOSSync](https://gith
 
 ## Status
 
-This is experimental software. The iOS app, watch daemon patch, and package installer have not been validated together on physical hardware. No IPA is built or released from this branch. See [the port review](ios/PORTING_REVIEW.md) and [watch bridge setup notes](watch-bridge/README.md) for current limits.
+This is experimental software. The iOS app, watch daemon patch, and package installer have not been validated together on physical hardware. The automatic push build is simulator-only; this work has not produced or published an IPA. See [the port review](ios/PORTING_REVIEW.md) and [watch bridge setup notes](watch-bridge/README.md) for current limits.
 
 ## First test and feedback
 
