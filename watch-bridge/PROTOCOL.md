@@ -28,6 +28,8 @@ The iPhone selects a local `.ipk`, uploads it to a fixed temporary path through 
 
 The BLE bridge is not in stock AsteroidOS images. The first bridge package is installed and updated over the watch's existing USB or Wi-Fi SSH service. The iPhone must hide BLE SSH controls when the service is absent, while allowing the Wi-Fi bootstrap route so the user can install the bridge package. Package builds and tested compatibility are tracked per AsteroidOS release/device image; a shared protocol UUID does not guarantee every watch image contains the bridge.
 
-## Call audio and Siri
+## Calls and Siri
 
-Call audio and Siri are separate from this GATT bridge. They need a watch-side Bluetooth Hands-Free Profile implementation and working microphone, speaker, controller firmware, and audio routing. The iOS app does not receive cellular call audio or control Apple's Phone call state through this service.
+AsteroidOS receives iPhone notifications through native ANCS. The watch-side call-action patch requests the positive and negative action labels when iOS advertises them, displays those actions on the incoming-call notification, and sends the selected ANCS Perform Notification Action command. Apple says these actions may answer or decline the call. This is separate from the SSH GATT bridge and does not depend on the iOS app reading Phone.app state.
+
+Call audio still needs a working watch-side Bluetooth Hands-Free Profile, microphone, speaker, controller firmware, and audio routing. Siri needs that audio path plus a supported hands-free voice-assistant trigger. Neither call audio nor Siri is implemented by this GATT bridge.

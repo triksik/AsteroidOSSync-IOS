@@ -18,9 +18,11 @@ The watch patch adds a custom authenticated BLE GATT service and relays its byte
 
 ## Notifications, calls, and Siri
 
-AsteroidOS can receive iPhone notifications through its native ANCS support when the watch is paired/configured for it; the iOS app does not read other apps' notifications and cannot relay them itself. Find Phone is separate and is supported through the custom feedback event described above.
+AsteroidOS receives iPhone notifications through its native ANCS support; the iOS app does not read or relay other apps' notifications. Find Phone uses the custom feedback event described above.
 
-Call audio and answering depend on watch-side Bluetooth call/audio profiles and model support; this bridge does not add those profiles. Siri is an iOS system assistant and cannot be launched as a watch-side AsteroidOS feature through the public iOS app APIs. These capabilities are not implemented in this port.
+An additional daemon and launcher patch exposes the positive and negative actions advertised by an iPhone's ANCS call notification as watch notification buttons. Choosing an action sends ANCS Perform Notification Action to iOS; Apple's specification says these actions may answer or decline an incoming call. The patch has not yet been built or checked on a device. [Apple ANCS specification](https://developer.apple.com/library/archive/documentation/CoreBluetooth/Reference/AppleNotificationCenterServiceSpecification/Specification/Specification.html)
+
+This adds call control only. Audio on the watch still needs a working Bluetooth Hands-Free Profile route and watch microphone/speaker support. AsteroidOS defaults Bluetooth to BLE-only, so enabling classic Bluetooth and audio routing needs a device-image change and model-specific validation. Siri remains unimplemented; it needs the audio path plus a supported hands-free voice-assistant trigger.
 
 ## Compatibility
 

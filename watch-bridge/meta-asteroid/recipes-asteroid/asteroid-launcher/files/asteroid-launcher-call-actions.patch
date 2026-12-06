@@ -1,0 +1,22 @@
+diff --git a/src/qml/notifications/NotificationView.qml b/src/qml/notifications/NotificationView.qml
+--- a/src/qml/notifications/NotificationView.qml
++++ b/src/qml/notifications/NotificationView.qml
+@@ -185,6 +185,18 @@
+             horizontalAlignment: DeviceSpecs.hasRoundScreen ? Text.AlignHCenter : Text.AlignLeft
+         }
+ 
++        Repeater {
++            model: notification ? Math.floor(notification.actions.length / 2) : 0
++            delegate: NotificationButton {
++                property string actionKey: notification.actions[index * 2]
++                text: notification.actions[index * 2 + 1]
++                anchors.horizontalCenter: parent.horizontalCenter
++                width: Dims.w(55)
++                height: Dims.h(14)
++                onClicked: notification.actionInvoked(actionKey)
++            }
++        }
++
+         Item {
+             id: spacing5
+             height: Dims.h(10)

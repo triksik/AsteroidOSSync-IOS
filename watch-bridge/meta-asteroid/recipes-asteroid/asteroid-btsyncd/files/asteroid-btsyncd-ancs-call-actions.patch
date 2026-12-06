@@ -1,0 +1,231 @@
+diff --git a/src/ancs.cpp b/src/ancs.cpp
+--- a/src/ancs.cpp
++++ b/src/ancs.cpp
+@@ -15,6 +15,9 @@
+ 
+ ANCS::ANCS() : notificationCache(MAX_ANCS_NOTIFICATIONS), noFeedbackForPastNotifications(false)
+ {
++    QDBusConnection::sessionBus().connect(NOTIFICATIONS_SERVICE_NAME, NOTIFICATIONS_PATH_BASE,
++                                           NOTIFICATIONS_MAIN_IFACE, "ActionInvoked", this,
++                                           SLOT(NotificationActionInvoked(uint,QString)));
+     pastNotificationsTimer = new QTimer(this);
+     connect(pastNotificationsTimer, SIGNAL(timeout()), this,
+             SLOT(EnableFeedbackForPastNotifications()));
+@@ -85,6 +88,7 @@
+ void ANCS::disconnect()
+ {
+     notificationCache.clear();
++    notificationUids.clear();
+     previousSessionMaxTimestamp = currentSessionMaxTimestamp;
+     currentSessionMaxTimestamp = QDateTime();
+     noFeedbackForPastNotifications = true;
+@@ -114,7 +118,7 @@
+ 
+ 
+ 
+-void ANCS::prepareQuery(QByteArray &result, const QByteArray &msgId)
++void ANCS::prepareQuery(QByteArray &result, const QByteArray &msgId, unsigned int eventFlags)
+ {
+     appendByte(result, ANCS_COMMAND_ID_GET_NOTIFICATION_ATTRIBUTES);
+     result.append(msgId);
+@@ -123,6 +127,10 @@
+     appendByte(result, ANCS_NOTIFICATION_ATTRIBUTE_ID_MESSAGE);
+     append2Bytes(result, MESSAGE_MAX_LENGTH);
+     appendByte(result, ANCS_NOTIFICATION_ATTRIBUTE_ID_DATE);
++    if (eventFlags & ANCS_EVENT_FLAG_POSITIVE_ACTION)
++        appendByte(result, ANCS_NOTIFICATION_ATTRIBUTE_ID_POSITIVE_ACTION_LABEL);
++    if (eventFlags & ANCS_EVENT_FLAG_NEGATIVE_ACTION)
++        appendByte(result, ANCS_NOTIFICATION_ATTRIBUTE_ID_NEGATIVE_ACTION_LABEL);
+ }
+ 
+ void ANCS::NotificationCharacteristicPropertiesChanged(QString /* interfaceName */,
+@@ -146,6 +154,8 @@
+                         entry = new ANCSNotification;
+                     entry->eventFlags = eventFlags;
+                     entry->categoryId = categoryId;
++                    entry->positiveActionLabel.clear();
++                    entry->negativeActionLabel.clear();
+                     entry->isNew = isNew;
+                     // The cache owns its entries. For a MODIFIED event the key is
+                     // already present, so mutate that object in place; re-inserting
+@@ -157,12 +167,15 @@
+                     QDBusInterface controlCharacteristicIface("org.bluez", controlCharacteristic, GATT_CHRC_IFACE,
+                                                               QDBusConnection::systemBus());
+                     QByteArray query;
+-                    prepareQuery(query, msgId);
++                    prepareQuery(query, msgId, eventFlags);
+                     QMap<QString, QVariant> empty;
+                     controlCharacteristicIface.call("WriteValue", query, empty);
+                 } else if (eventId == ANCS_EVENT_ID_NOTIFICATION_REMOVED) {
+                     QByteArray msgId = bytes.mid(4);
+                     unsigned int msgKey = decodeNumber(msgId, 0, 4);
++                    ANCSNotification *entry = notificationCache.object(msgKey);
++                    if (entry)
++                        notificationUids.remove(entry->notificationId());
+                     notificationCache.remove(msgKey);
+                 }
+             }
+@@ -238,6 +251,8 @@
+     int offset = 5;
+     QString title;
+     QString message;
++    QString positiveActionLabel;
++    QString negativeActionLabel;
+     QDateTime timestamp;
+     while (offset < bytes.length()) {
+         unsigned int attributeId = decodeNumber(bytes, offset, 1);
+@@ -253,6 +268,16 @@
+             if (length == -1)
+                 return;
+             offset += length;
++        } else if (attributeId == ANCS_NOTIFICATION_ATTRIBUTE_ID_POSITIVE_ACTION_LABEL) {
++            int length = decodeStringAttribute(bytes, offset, 128, positiveActionLabel);
++            if (length == -1)
++                return;
++            offset += length;
++        } else if (attributeId == ANCS_NOTIFICATION_ATTRIBUTE_ID_NEGATIVE_ACTION_LABEL) {
++            int length = decodeStringAttribute(bytes, offset, 128, negativeActionLabel);
++            if (length == -1)
++                return;
++            offset += length;
+         } else if (attributeId == ANCS_NOTIFICATION_ATTRIBUTE_ID_DATE) {
+             QString dateText;
+             int length = decodeStringAttribute(bytes, offset, 15, dateText);
+@@ -289,9 +314,59 @@
+         feedback = false;
+     notification->title = title;
+     notification->message = message;
++    notification->positiveActionLabel = positiveActionLabel;
++    notification->negativeActionLabel = negativeActionLabel;
+     notification->refresh(feedback);
++    notificationUids.remove(notification->notificationId());
++    if (notification->categoryId == ANCS_CATEGORY_ID_INCOMING_CALL &&
++            notification->notificationId() != 0 &&
++            ((notification->eventFlags & ANCS_EVENT_FLAG_POSITIVE_ACTION) ||
++             (notification->eventFlags & ANCS_EVENT_FLAG_NEGATIVE_ACTION)) &&
++            (!positiveActionLabel.isEmpty() || !negativeActionLabel.isEmpty())) {
++        notificationUids.insert(notification->notificationId(), cacheKey);
++    }
+ }
+ 
++void ANCS::NotificationActionInvoked(uint notificationId, QString action)
++{
++    const auto it = notificationUids.constFind(notificationId);
++    if (it == notificationUids.constEnd())
++        return;
++
++    const unsigned int notificationKey = it.value();
++    ANCSNotification *notification = notificationCache.object(notificationKey);
++    if (!notification || notification->categoryId != ANCS_CATEGORY_ID_INCOMING_CALL)
++        return;
++
++    unsigned int actionId;
++    if (action == "ancs-positive" &&
++            (notification->eventFlags & ANCS_EVENT_FLAG_POSITIVE_ACTION)) {
++        actionId = ANCS_ACTIONIDPOS;
++    } else if (action == "ancs-negative" &&
++               (notification->eventFlags & ANCS_EVENT_FLAG_NEGATIVE_ACTION)) {
++        actionId = ANCS_ACTIONIDNEG;
++    } else {
++        return;
++    }
++
++    QByteArray request;
++    appendByte(request, ANCS_COMMAND_ID_PERFORM_NOTIFICATION_ACTION);
++    appendByte(request, notificationKey);
++    appendByte(request, notificationKey >> 8);
++    appendByte(request, notificationKey >> 16);
++    appendByte(request, notificationKey >> 24);
++    appendByte(request, actionId);
++
++    QDBusInterface controlCharacteristicIface("org.bluez", controlCharacteristic, GATT_CHRC_IFACE,
++                                              QDBusConnection::systemBus());
++    QMap<QString, QVariant> empty;
++    QDBusMessage reply = controlCharacteristicIface.call("WriteValue", request, empty);
++    if (reply.type() == QDBusMessage::ErrorMessage)
++        qWarning() << "ANCS action request failed:" << reply.errorMessage();
++
++    notificationUids.remove(notificationId);
++}
++
+ void ANCS::EnableFeedbackForPastNotifications()
+ {
+     noFeedbackForPastNotifications = false;
+diff --git a/src/ancs.h b/src/ancs.h
+--- a/src/ancs.h
++++ b/src/ancs.h
+@@ -24,10 +24,12 @@
+     void DataCharacteristicPropertiesChanged( QString interfaceName,
+                                               QMap<QString, QVariant> changedProperties, QStringList invalidatedProperties);
+     void EnableFeedbackForPastNotifications();
++    void NotificationActionInvoked(uint notificationId, QString action);
+ 
+ private:
+     QString controlCharacteristic;
+     QCache<unsigned int, ANCSNotification> notificationCache;
++    QMap<uint, unsigned int> notificationUids;
+     QDateTime currentSessionMaxTimestamp;
+     QDateTime previousSessionMaxTimestamp;
+     QTimer *pastNotificationsTimer;
+@@ -37,7 +39,7 @@
+     void append2Bytes(QByteArray &arr, unsigned int val);
+     unsigned int decodeNumber(const QByteArray &arr, int offset, int length);
+     int decodeStringAttribute(QByteArray bytes, int offset, int maxLenght, QString &result);
+-    void prepareQuery(QByteArray &result, const QByteArray &msgid);
++    void prepareQuery(QByteArray &result, const QByteArray &msgid, unsigned int eventFlags);
+     bool validateGetNotificationAttributesResponse(const QByteArray &bytes);
+     void handleGetNotificationAttributesResponse(const QByteArray &bytes);
+ };
+diff --git a/src/ancs_notification.cpp b/src/ancs_notification.cpp
+--- a/src/ancs_notification.cpp
++++ b/src/ancs_notification.cpp
+@@ -3,6 +3,7 @@
+ #include <QDebug>
+ #include <QDBusInterface>
+ #include <QDBusArgument>
++#include <QStringList>
+ 
+ #include "common.h"
+ #include "ancs_protocol_constants.h"
+@@ -99,6 +100,13 @@
+                               bool feedback)
+ {
+     QString appName = "";
++    QStringList actions;
++    if (categoryId == ANCS_CATEGORY_ID_INCOMING_CALL) {
++        if ((eventFlags & ANCS_EVENT_FLAG_POSITIVE_ACTION) && !positiveActionLabel.isEmpty())
++            actions << "ancs-positive" << positiveActionLabel;
++        if ((eventFlags & ANCS_EVENT_FLAG_NEGATIVE_ACTION) && !negativeActionLabel.isEmpty())
++            actions << "ancs-negative" << negativeActionLabel;
++    }
+     QVariantMap hints;
+ 
+     if (feedback) {
+@@ -116,7 +124,7 @@
+     argumentList << icon;
+     argumentList << title;
+     argumentList << message;
+-    argumentList << QStringList();
++    argumentList << actions;
+     argumentList << hints;
+     argumentList << (int) 0;
+ 
+diff --git a/src/ancs_notification.h b/src/ancs_notification.h
+--- a/src/ancs_notification.h
++++ b/src/ancs_notification.h
+@@ -11,12 +11,15 @@
+     uint categoryId;
+     QString title;
+     QString message;
++    QString positiveActionLabel;
++    QString negativeActionLabel;
+     bool isNew;
+ 
+     ANCSNotification();
+     bool show(bool feedback);
+     bool refresh(bool feedback);
+     bool hide();
++    uint notificationId() const { return dbusNotificationId; }
+     ~ANCSNotification();
+ private:
+     uint notify(uint replaces, QString title, QString message, QString icon, bool feedback);
