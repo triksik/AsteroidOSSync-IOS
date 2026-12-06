@@ -12,7 +12,7 @@ Use the AsteroidOS custom UUID base:
 - Phone-to-watch stream (write with response): `0000A501-0000-0000-0000-00A57E401D05`
 - Watch-to-phone stream (indicate): `0000A502-0000-0000-0000-00A57E401D05`
 
-The SSH stream characteristics require authenticated encryption at the BLE link layer. Find-phone events use the existing AsteroidOS Notification Feedback characteristic (`00009002-0000-0000-0000-00A57E401D05`). GATT writes and indications carry opaque bytes. Each GATT value is one consecutive segment of its direction's byte stream; the client and server must reassemble values in order. Write-with-response and indication confirmations provide link-level delivery and pacing. A session is closed when the BLE connection drops.
+The SSH stream characteristics require authenticated encryption at the BLE link layer. Find-phone events use the existing AsteroidOS Notification Feedback characteristic (`00009002-0000-0000-0000-00A57E401D05`). GATT writes and indications carry opaque bytes. Each GATT value is one consecutive segment of its direction's byte stream; the client and server must reassemble values in order. Phone-to-watch writes use write-with-response. The watch submits one outbound value every 10 ms to limit the queued indications; ATT confirmations provide link-level delivery. This is a pacing measure rather than a per-chunk application acknowledgement, and the timing still needs device testing. A session is closed when the BLE connection drops.
 
 The SSH protocol itself provides user authentication, confidentiality, integrity, host identity, and terminal/package commands. The bridge must forward the stream only to the watch's loopback SSH server on port 22; it must not expose arbitrary TCP forwarding.
 
