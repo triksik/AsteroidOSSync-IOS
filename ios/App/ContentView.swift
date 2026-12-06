@@ -151,7 +151,9 @@ struct ContentView: View {
             .sheet(isPresented: $showingWeatherSettings) {
                 weatherSettingsScreen
             }
-            .sheet(isPresented: $showingSSHInstaller) {
+            .sheet(isPresented: $showingSSHInstaller, onDismiss: {
+                sshBridge.disconnect()
+            }) {
                 sshInstallerScreen
             }
             .onChange(of: bluetooth.watchBridgeAvailable) { available in
