@@ -122,10 +122,10 @@ diff --git a/src/ancs.cpp b/src/ancs.cpp
 +    unsigned int actionId;
 +    if (action == "ancs-positive" &&
 +            (notification->eventFlags & ANCS_EVENT_FLAG_POSITIVE_ACTION)) {
-+        actionId = ANCS_ACTIONIDPOS;
++        actionId = ANCS_ACTIONIDPOSITIVE;
 +    } else if (action == "ancs-negative" &&
 +               (notification->eventFlags & ANCS_EVENT_FLAG_NEGATIVE_ACTION)) {
-+        actionId = ANCS_ACTIONIDNEG;
++        actionId = ANCS_ACTIONIDNEGATIVE;
 +    } else {
 +        return;
 +    }
