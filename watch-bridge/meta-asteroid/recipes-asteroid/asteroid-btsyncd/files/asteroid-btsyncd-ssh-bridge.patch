@@ -232,14 +232,14 @@ new file mode 100644
 +        if (chunk.isEmpty())
 +            return;
 +        m_value = chunk;
-+            emit valueChanged();
-+            QDBusMessage message = QDBusMessage::createSignal(getPath().path(),
-+                "org.freedesktop.DBus.Properties", "PropertiesChanged");
-+            QVariantMap changedProperties;
-+            changedProperties.insert(QStringLiteral("Value"), QVariant(m_value));
-+            QList<QVariant> arguments;
-+            arguments << QVariant(GATT_CHRC_IFACE) << QVariant(changedProperties) << QVariant(QStringList());
-+            message.setArguments(arguments);
++        emit valueChanged();
++        QDBusMessage message = QDBusMessage::createSignal(getPath().path(),
++            "org.freedesktop.DBus.Properties", "PropertiesChanged");
++        QVariantMap changedProperties;
++        changedProperties.insert(QStringLiteral("Value"), QVariant(m_value));
++        QList<QVariant> arguments;
++        arguments << QVariant(GATT_CHRC_IFACE) << QVariant(changedProperties) << QVariant(QStringList());
++        message.setArguments(arguments);
 +        QDBusConnection::systemBus().send(message);
 +        // Space indication values so BlueZ does not accumulate a large queue
 +        // while it waits for the phone to confirm each ATT indication.
