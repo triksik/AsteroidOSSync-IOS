@@ -206,7 +206,7 @@ new file mode 100644
 +    Q_PROPERTY(QByteArray Value READ getValue NOTIFY valueChanged)
 +public:
 +    BridgeWatchToPhoneChrc(QDBusConnection bus, unsigned int index, BridgeSession *session, Service *service)
-+      : Characteristic(bus, index, SSH_PHONE_RX_UUID, {"encrypt-authenticated-notify"}, service, service),
++      : Characteristic(bus, index, SSH_PHONE_RX_UUID, {"encrypt-authenticated-indicate"}, service, service),
 +        m_session(session), m_notifying(false)
 +    {
 +        connect(m_session, &BridgeSession::dataAvailable, this, &BridgeWatchToPhoneChrc::sendAvailable);
