@@ -38,6 +38,8 @@ private struct PendingBLEWrite {
 /// UI and feature services can observe this object without depending on UIKit.
 public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     @Published public private(set) var availability: BluetoothAvailability = .unknown
+    public var activeWatchIdentifier: UUID? { activePeripheral?.identifier }
+
     @Published public private(set) var connectionState: WatchConnectionState = .idle
     @Published public private(set) var activeWatchName = ""
     @Published public private(set) var discoveredWatches: [WatchCandidate] = []

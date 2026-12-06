@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 import Photos
 import UserNotifications
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @ObservedObject var bluetooth: AsteroidBluetoothClient
@@ -21,6 +22,18 @@ struct ContentView: View {
     @State private var weatherAlertMessage = ""
     @State private var showingWeatherAlert = false
     @State private var weatherIsLoading = false
+    @StateObject private var sshBridge = AsteroidSSHBridgeClient()
+    @State private var showingSSHInstaller = false
+    @State private var sshUsername = ""
+    @State private var sshHost = ""
+    @State private var sshPassword = ""
+    @State private var selectedPackageName = ""
+    @State private var selectedPackageData: Data?
+    @State private var showingPackagePicker = false
+    @State private var showingPackageConfirmation = false
+    @State private var installerAlertMessage = ""
+    @State private var showingInstallerAlert = false
+    @State private var packageInstallIsRunning = false
 
     private var showingWatchDetails: Bool {
         if !selectedWatchName.isEmpty { return true }
@@ -137,6 +150,17 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showingWeatherSettings) {
                 weatherSettingsScreen
+            }
+            .sheet(isPresented: $showingSSHInstaller) {
+                sshInstallerScreen
+            }
+            .onChange(of: bluetooth.watchBridgeAvailable) { available in
+                if !available { sshBridge.disconnect() }
+            }
+            .alert("Watch app installation", isPresented: $showingInstallerAlert) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(installerAlertMessage)
             }
             .alert("Screenshot", isPresented: $showingScreenshotAlert) {
                 Button("OK", role: .cancel) { }
@@ -255,6 +279,19 @@ struct ContentView: View {
                         }
                     }
 
+                    Section("Watch apps") {
+                        Button {
+                            showingSSHInstaller = true
+                        } label: {
+                            Label("Install app (.ipk)", systemImage: "square.and.arrow.down")
+                        }
+                        Text(bluetooth.watchBridgeAvailable
+                             ? "BLE bridge ready"
+                             : "Connect over Wi-Fi SSH to install the bridge first.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+
                     Section {
                         Toggle(isOn: $bluetooth.isTimeSyncEnabled) {
                             Label("Synchronize time", systemImage: "clock")
@@ -306,6 +343,152 @@ struct ContentView: View {
         .modifier(LiquidGlassAction())
         .disabled(bluetooth.connectionState == .connecting)
         .accessibilityLabel(bluetooth.connectionState == .connected ? "Disconnect" : "Connect")
+    }
+
+    private var sshInstallerScreen: some View {
+        NavigationStack {
+            Form {
+                Section("SSH connection") {
+                    Text(sshBridge.status)
+                        .foregroundStyle(.secondary)
+                    TextField("SSH username", text: $sshUsername)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("SSH password", text: $sshPassword)
+                    if bluetooth.watchBridgeAvailable {
+                        Button { Task { await connectSSHBridge() } } label: {
+                            Label("Connect over BLE", systemImage: "dot.radiowaves.left.and.right")
+                        }
+                        .disabled(sshBridge.isConnected || sshUsername.isEmpty || sshPassword.isEmpty)
+                    }
+                    TextField("Watch Wi-Fi address", text: $sshHost)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    Button { Task { await connectSSHOverWiFi() } } label: {
+                        Label("Connect over Wi-Fi", systemImage: "wifi")
+                    }
+                    .disabled(sshBridge.isConnected || sshUsername.isEmpty || sshPassword.isEmpty || sshHost.isEmpty)
+                    Text("For first setup, connect over Wi-Fi SSH. Compare the fingerprint with the one from trusted SSH before approving it.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if let fingerprint = sshBridge.observedHostKeyFingerprint {
+                        Text("SSH fingerprint: \(fingerprint)")
+                            .font(.footnote.monospaced())
+                            .textSelection(.enabled)
+                        Button("Trust fingerprint after checking it") {
+                            do {
+                                try sshBridge.approveObservedHostKey()
+                            } catch {
+                                installerAlertMessage = error.localizedDescription
+                                showingInstallerAlert = true
+                            }
+                        }
+                    }
+                }
+
+                Section("Package") {
+                    Button {
+                        showingPackagePicker = true
+                    } label: {
+                        Label(selectedPackageName.isEmpty ? "Choose .ipk package" : selectedPackageName,
+                              systemImage: "doc")
+                    }
+                    Button {
+                        showingPackageConfirmation = true
+                    } label: {
+                        if packageInstallIsRunning {
+                            ProgressView("Installing package")
+                        } else {
+                            Label("Install on watch", systemImage: "arrow.down.to.line")
+                        }
+                    }
+                    .disabled(selectedPackageData == nil || !sshBridge.isConnected || packageInstallIsRunning)
+                }
+            }
+            .navigationTitle("Watch app")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { showingSSHInstaller = false }
+                }
+            }
+            .fileImporter(
+                isPresented: $showingPackagePicker,
+                allowedContentTypes: [UTType(filenameExtension: "ipk") ?? .data],
+                allowsMultipleSelection: false
+            ) { result in
+                do {
+                    guard let url = try result.get().first else { return }
+                    let hasAccess = url.startAccessingSecurityScopedResource()
+                    defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
+                    selectedPackageData = try Data(contentsOf: url)
+                    selectedPackageName = url.lastPathComponent
+                } catch {
+                    installerAlertMessage = error.localizedDescription
+                    showingInstallerAlert = true
+                }
+            }
+            .confirmationDialog(
+                "Install \(selectedPackageName) on this watch?",
+                isPresented: $showingPackageConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Install", role: .destructive) {
+                    Task { await installSelectedPackage() }
+                }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("This installs the selected package using the watch’s opkg package manager.")
+            }
+            .alert("Watch app installation", isPresented: $showingInstallerAlert) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(installerAlertMessage)
+            }
+        }
+    }
+
+    private func connectSSHBridge() async {
+        guard let identifier = bluetooth.activeWatchIdentifier else { return }
+        do {
+            try await sshBridge.connect(
+                to: bluetooth,
+                watchIdentifier: identifier,
+                username: sshUsername,
+                password: sshPassword
+            )
+        } catch {
+            installerAlertMessage = error.localizedDescription
+            showingInstallerAlert = true
+        }
+    }
+
+    private func connectSSHOverWiFi() async {
+        do {
+            try await sshBridge.connectOverWiFi(host: sshHost, watchIdentifier: bluetooth.activeWatchIdentifier, username: sshUsername, password: sshPassword)
+        } catch {
+            installerAlertMessage = error.localizedDescription
+            showingInstallerAlert = true
+        }
+    }
+
+    private func installSelectedPackage() async {
+        guard let data = selectedPackageData else { return }
+        packageInstallIsRunning = true
+        defer { packageInstallIsRunning = false }
+        do {
+            let output = try await sshBridge.installPackage(
+                data: data,
+                fileName: selectedPackageName,
+                confirmed: true
+            )
+            installerAlertMessage = output.isEmpty ? "Package installation finished." : output
+            showingInstallerAlert = true
+        } catch {
+            installerAlertMessage = error.localizedDescription
+            showingInstallerAlert = true
+        }
     }
 
     private var weatherSettingsScreen: some View {

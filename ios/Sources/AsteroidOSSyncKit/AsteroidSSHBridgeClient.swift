@@ -25,7 +25,7 @@ public enum AsteroidSSHBridgeError: LocalizedError {
         case .localListenerFailed:
             return "Could not open the private SSH tunnel."
         case .hostKeyTrustRequired(let fingerprint):
-            return "Check this watch fingerprint on the watch, then approve it: \(fingerprint)"
+            return "Compare this watch fingerprint with a trusted SSH connection before approving it: \(fingerprint)"
         case .hostKeyChanged(let fingerprint):
             return "The watch SSH fingerprint changed. Connection stopped: \(fingerprint)"
         case .invalidPackage:
@@ -53,7 +53,7 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
     private var localConnection: NWConnection?
     private var listenerReadyContinuation: CheckedContinuation<NWEndpoint.Port, Error>?
     private var sshClient: SSHClient?
-    private var activeWatchIdentifier: UUID?
+    private var activeHostKeyAccount: String?
     private var localPort: NWEndpoint.Port?
 
     public init() {}
@@ -72,14 +72,14 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
         }
         disconnect()
         self.bluetooth = bluetooth
-        activeWatchIdentifier = watchIdentifier
+        activeHostKeyAccount = watchIdentifier.uuidString
         observedHostKeyFingerprint = nil
         bridgeSubscription = bluetooth.bridgeDataReceived.sink { [weak self] data in
             Task { @MainActor in self?.sendToLocalSSH(data) }
         }
 
         let port = try await startLoopbackListener()
-        let pinnedFingerprint = SSHHostKeyPinStore.load(for: watchIdentifier)
+        let pinnedFingerprint = SSHHostKeyPinStore.load(account: watchIdentifier.uuidString)
         let validator = PinnedWatchHostKey(expectedFingerprint: pinnedFingerprint)
         status = "Verifying watch SSH identity"
 
@@ -112,16 +112,52 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
         }
     }
 
-    /// Call only after the user has checked the displayed fingerprint against the watch.
-    public func approveObservedHostKey(for watchIdentifier: UUID) throws {
-        guard activeWatchIdentifier == watchIdentifier,
-              let fingerprint = observedHostKeyFingerprint else {
-            throw AsteroidSSHBridgeError.hostKeyTrustRequired("No watch fingerprint was observed.")
+    public func connectOverWiFi(host: String, port: Int = 22, watchIdentifier: UUID? = nil, username: String, password: String) async throws {
+        let cleanedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedHost.isEmpty, (1...65535).contains(port) else { throw AsteroidSSHBridgeError.watchBridgeUnavailable }
+        disconnect()
+        let pinAccount = watchIdentifier?.uuidString ?? "host:\(cleanedHost.lowercased()):\(port)"
+        activeHostKeyAccount = pinAccount
+        observedHostKeyFingerprint = nil
+        let pinned = SSHHostKeyPinStore.load(account: pinAccount)
+        let validator = PinnedWatchHostKey(expectedFingerprint: pinned)
+        status = "Verifying Wi-Fi SSH identity"
+        do {
+            let client = try await SSHClient.connect(host: cleanedHost, port: port,
+                authenticationMethod: .passwordBased(username: username, password: password),
+                hostKeyValidator: .custom(validator), reconnect: .never, connectTimeout: .seconds(15))
+            sshClient = client
+            isConnected = true
+            status = "Wi-Fi SSH connected"
+        } catch {
+            if let fingerprint = validator.observedFingerprint {
+                observedHostKeyFingerprint = fingerprint
+                if pinned == nil {
+                    status = "Watch identity needs approval"
+                    throw AsteroidSSHBridgeError.hostKeyTrustRequired(fingerprint)
+                }
+                status = "Watch identity changed"
+                throw AsteroidSSHBridgeError.hostKeyChanged(fingerprint)
+            }
+            status = "Wi-Fi SSH connection failed"
+            throw error
         }
-        SSHHostKeyPinStore.save(fingerprint, for: watchIdentifier)
-        status = "Watch identity saved. Connect again to continue."
     }
 
+    public func approveObservedHostKey() throws {
+        guard let account = activeHostKeyAccount, let fingerprint = observedHostKeyFingerprint else {
+            throw AsteroidSSHBridgeError.hostKeyTrustRequired("No SSH fingerprint was observed.")
+        }
+        SSHHostKeyPinStore.save(fingerprint, account: account)
+        status = "SSH identity saved. Connect again to continue."
+    }
+
+    public func approveObservedHostKey(for watchIdentifier: UUID) throws {
+        guard activeHostKeyAccount == watchIdentifier.uuidString else {
+            throw AsteroidSSHBridgeError.hostKeyTrustRequired("The active SSH identity is not this watch.")
+        }
+        try approveObservedHostKey()
+    }
     /// Uploads a selected .ipk to one fixed temporary location and runs one fixed opkg command.
     /// The caller must pass confirmed=true only after showing the package name and asking the user.
     public func installPackage(data: Data, fileName: String, confirmed: Bool) async throws -> String {
@@ -175,7 +211,7 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
         }
         sshClient = nil
         bluetooth = nil
-        activeWatchIdentifier = nil
+        activeHostKeyAccount = nil
         localPort = nil
         isConnected = false
         status = "Not connected"
@@ -261,7 +297,7 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
     private func sendToLocalSSH(_ data: Data) {
         guard !data.isEmpty, let connection = localConnection else { return }
         connection.send(content: data, completion: .contentProcessed { [weak self] error in
-            guard let error else { return }
+            guard error != nil else { return }
             Task { @MainActor in
                 guard let self else { return }
                 connection.cancel()
@@ -272,6 +308,8 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
         })
     }
 }
+
+private struct SSHHostKeyRejected: Error {}
 
 private final class PinnedWatchHostKey: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
     private let expectedFingerprint: String?
@@ -292,7 +330,7 @@ private final class PinnedWatchHostKey: NIOSSHClientServerAuthenticationDelegate
         let openSSHKey = String(openSSHPublicKey: hostKey)
         let encodedKey = openSSHKey.split(separator: " ").dropFirst().first.flatMap { Data(base64Encoded: String($0)) }
         guard let encodedKey else {
-            validationCompletePromise.fail(InvalidHostKey())
+            validationCompletePromise.fail(SSHHostKeyRejected())
             return
         }
         let digest = SHA256.hash(data: encodedKey)
@@ -303,7 +341,7 @@ private final class PinnedWatchHostKey: NIOSSHClientServerAuthenticationDelegate
         if expectedFingerprint == fingerprint {
             validationCompletePromise.succeed(())
         } else {
-            validationCompletePromise.fail(InvalidHostKey())
+            validationCompletePromise.fail(SSHHostKeyRejected())
         }
     }
 }
@@ -311,11 +349,11 @@ private final class PinnedWatchHostKey: NIOSSHClientServerAuthenticationDelegate
 private enum SSHHostKeyPinStore {
     private static let service = "org.asteroidos.sync.ios.ssh-host-keys"
 
-    static func load(for watchIdentifier: UUID) -> String? {
+    static func load(account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: watchIdentifier.uuidString,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -325,11 +363,11 @@ private enum SSHHostKeyPinStore {
         return String(data: data, encoding: .utf8)
     }
 
-    static func save(_ fingerprint: String, for watchIdentifier: UUID) {
+    static func save(_ fingerprint: String, account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: watchIdentifier.uuidString
+            kSecAttrAccount as String: account
         ]
         let data = Data(fingerprint.utf8)
         let attributes = [kSecValueData as String: data]

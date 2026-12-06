@@ -6,9 +6,7 @@ The upstream project is the Android app [AsteroidOS/AsteroidOSSync](https://gith
 
 ## Status
 
-This is an experimental test build. It has not been validated on a physical iPhone and AsteroidOS watch. Some Android features do not have equivalent iOS APIs and are not included. See [the port review](ios/PORTING_REVIEW.md) for limitations.
-
-The GitHub Actions IPA is unsigned. It is not an Apple-approved marketplace or web-distribution package and cannot be installed by tapping the download. It is provided for testing by people who understand how to sign and sideload an app with their own Apple Account, for example through AltStore Classic/AltServer. Free-account signing has Apple-imposed limits and requires periodic refresh. Do not treat this test build as an official AsteroidOS release.
+This is experimental software. The iOS app, watch daemon patch, and package installer have not been validated together on physical hardware. No IPA is built or released from this branch. See [the port review](ios/PORTING_REVIEW.md) and [watch bridge setup notes](watch-bridge/README.md) for current limits.
 
 ## First test and feedback
 
