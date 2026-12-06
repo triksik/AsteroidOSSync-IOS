@@ -133,7 +133,7 @@ new file mode 100644
 +    void writeFromPhone(const QByteArray &value, const QVariantMap &options)
 +    {
 +        const QDBusObjectPath device = options.value(QStringLiteral("device")).value<QDBusObjectPath>();
-+        if (device.path().isEmpty() || value.isEmpty() || value.size() > 512)
++        if (!m_phoneSubscribed || device.path().isEmpty() || value.isEmpty() || value.size() > 512)
 +            return;
 +
 +        if (m_device.isEmpty()) {
@@ -159,6 +159,13 @@ new file mode 100644
 +        m_idleTimer.start();
 +    }
 +
++    void setPhoneSubscribed(bool subscribed)
++    {
++        m_phoneSubscribed = subscribed;
++        if (!subscribed)
++            reset();
++    }
++
 +    QByteArray readForPhone()
 +    {
 +        return m_socket->read(NotificationChunkBytes);
@@ -181,6 +188,7 @@ new file mode 100644
 +    QTimer m_idleTimer;
 +    QString m_device;
 +    QByteArray m_pendingWrite;
++    bool m_phoneSubscribed = false;
 +};
 +
 +class BridgePhoneToWatchChrc : public Characteristic
@@ -219,9 +227,14 @@ new file mode 100644
 +    void StartNotify() override
 +    {
 +        m_notifying = true;
++        m_session->setPhoneSubscribed(true);
 +        sendAvailable();
 +    }
-+    void StopNotify() override { m_notifying = false; }
++    void StopNotify() override
++    {
++        m_notifying = false;
++        m_session->setPhoneSubscribed(false);
++    }
 +
 +private slots:
 +    void sendAvailable()
