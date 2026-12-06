@@ -550,6 +550,7 @@ extension AsteroidBluetoothClient: CBPeripheralDelegate {
                     CBUUID(string: AsteroidProtocol.Bridge.watchToPhone)
                 ]
                 watchBridgeAvailable = bridgeIDs.allSatisfy { bridgeCharacteristics[$0] != nil }
+                    && bridgeCharacteristics[CBUUID(string: AsteroidProtocol.Bridge.watchToPhone)]?.isNotifying == true
                 if characteristic.uuid == CBUUID(string: AsteroidProtocol.Bridge.watchToPhone),
                    characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate) {
                     peripheral.setNotifyValue(true, for: characteristic)
@@ -567,6 +568,19 @@ extension AsteroidBluetoothClient: CBPeripheralDelegate {
                 weatherAvailable = weatherCharacteristics.count == 4
             }
         }
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral,
+                           didUpdateNotificationStateFor characteristic: CBCharacteristic,
+                           error: Error?) {
+        guard peripheral.identifier == activePeripheral?.identifier,
+              characteristic.uuid == CBUUID(string: AsteroidProtocol.Bridge.watchToPhone) else { return }
+        let bridgeIDs = [
+            CBUUID(string: AsteroidProtocol.Bridge.phoneToWatch),
+            CBUUID(string: AsteroidProtocol.Bridge.watchToPhone)
+        ]
+        watchBridgeAvailable = error == nil && characteristic.isNotifying
+            && bridgeIDs.allSatisfy { bridgeCharacteristics[$0] != nil }
     }
 
     public func peripheral(_ peripheral: CBPeripheral,
