@@ -1,9 +1,8 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 import SwiftUI
 import UIKit
 import Photos
-import UserNotifications
 import UniformTypeIdentifiers
 
 struct ContentView: View {
@@ -34,6 +33,9 @@ struct ContentView: View {
     @State private var installerAlertMessage = ""
     @State private var showingInstallerAlert = false
     @State private var packageInstallIsRunning = false
+    @State private var packageInstallProgress = 0.0
+    @State private var weatherLastError = ""
+    @State private var showingPinResetConfirmation = false
 
     private var showingWatchDetails: Bool {
         if !selectedWatchName.isEmpty { return true }
@@ -99,19 +101,23 @@ struct ContentView: View {
             .onChange(of: bluetooth.weatherAvailable) { available in
                 if available { Task { await syncWeatherAutomaticallyIfNeeded() } }
             }
-            .onChange(of: bluetooth.phoneFinderAvailable) { available in
-                if available { PhoneFinderNotifications.shared.enableIfNeeded() }
-            }
-            .onChange(of: bluetooth.phoneFinderRequestID) { requestID in
-                guard requestID != nil else { return }
-                PhoneFinderNotifications.shared.playAlert()
-            }
             .onChange(of: weatherAPIKey) { key in
-                WeatherAPIKeyStore.save(key)
-                Task { await syncWeatherAutomaticallyIfNeeded() }
+                // Persist only; syncing on every keystroke fires fetches
+                // with a partial key. Sync happens on submit/Done/manual.
+                try? WeatherAPIKeyStore.save(key.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            .onChange(of: bluetooth.lastWriteError) { message in
+                guard let message else { return }
+                screenshotAlertMessage = message
+                showingScreenshotAlert = true
             }
             .onChange(of: bluetooth.screenshotData) { data in
-                guard let data, let image = UIImage(data: data) else { return }
+                guard let data else { return }
+                guard let image = UIImage(data: data) else {
+                    screenshotAlertMessage = "The watch sent a screenshot that could not be decoded."
+                    showingScreenshotAlert = true
+                    return
+                }
                 saveScreenshotToPhotos(image)
             }
             .onChange(of: bluetooth.screenshotError) { message in
@@ -153,18 +159,14 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showingSSHInstaller, onDismiss: {
                 sshBridge.disconnect()
+                sshPassword = ""
             }) {
                 sshInstallerScreen
             }
             .onChange(of: bluetooth.watchBridgeAvailable) { available in
                 if !available { sshBridge.disconnect() }
             }
-            .alert("Watch app installation", isPresented: $showingInstallerAlert) {
-                Button("OK", role: .cancel) { }
-            } message: {
-                Text(installerAlertMessage)
-            }
-            .alert("Screenshot", isPresented: $showingScreenshotAlert) {
+            .alert("AsteroidOS Sync", isPresented: $showingScreenshotAlert) {
                 Button("OK", role: .cancel) { }
             } message: {
                 Text(screenshotAlertMessage)
@@ -222,13 +224,31 @@ struct ContentView: View {
             }
 
             Spacer(minLength: 8)
+
+            Button {
+                showingWeatherSettings = true
+            } label: {
+                Label("Weather settings", systemImage: "cloud.sun")
+            }
+            .padding(.bottom, 12)
         }
         .padding(.horizontal)
     }
 
     private var scanSummary: String {
-        if bluetooth.availability != .poweredOn {
-            return bluetooth.availability == .unknown ? "Starting Bluetooth…" : "Bluetooth unavailable"
+        switch bluetooth.availability {
+        case .poweredOn:
+            break
+        case .unknown:
+            return "Starting Bluetooth…"
+        case .poweredOff:
+            return "Bluetooth is off. Turn it on to find your watch."
+        case .unauthorized:
+            return "Bluetooth permission denied. Allow it in Settings > Privacy > Bluetooth."
+        case .unsupported:
+            return "This device does not support Bluetooth Low Energy."
+        case .unavailable:
+            return "Bluetooth unavailable"
         }
         if bluetooth.connectionState == .scanning, bluetooth.discoveredWatches.isEmpty {
             return "Searching for watches"
@@ -252,7 +272,7 @@ struct ContentView: View {
                             Label {
                                 Text(bluetooth.batteryLevel.map { "\($0) %" } ?? "—")
                             } icon: {
-                                Image(systemName: "battery.100percent")
+                                Image(systemName: batterySymbol)
                             }
                             .foregroundStyle(.secondary)
                         }
@@ -310,6 +330,13 @@ struct ContentView: View {
                     Text(detailStatus)
                         .font(.title3)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                    Button {
+                        showingWeatherSettings = true
+                    } label: {
+                        Label("Weather settings", systemImage: "cloud.sun")
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -323,6 +350,16 @@ struct ContentView: View {
         }
     }
 
+    private var batterySymbol: String {
+        switch bluetooth.batteryLevel ?? -1 {
+        case 75...100: "battery.100percent"
+        case 50..<75: "battery.75percent"
+        case 25..<50: "battery.50percent"
+        case 0..<25: "battery.25percent"
+        default: "battery.0percent"
+        }
+    }
+
     private var screenshotButtonTitle: String {
         bluetooth.screenshotProgress == nil ? "Grab a screenshot" : "Downloading…"
     }
@@ -330,7 +367,8 @@ struct ContentView: View {
     private var detailStatus: String {
         switch bluetooth.connectionState {
         case .connecting: "Connecting…"
-        case .failed, .idle, .scanning: "Disconnected"
+        case .failed(let message): message
+        case .idle, .scanning: "Disconnected"
         case .connected: "Connected"
         }
     }
@@ -361,7 +399,7 @@ struct ContentView: View {
                         Button { Task { await connectSSHBridge() } } label: {
                             Label("Connect over BLE", systemImage: "dot.radiowaves.left.and.right")
                         }
-                        .disabled(sshBridge.isConnected || sshUsername.isEmpty || sshPassword.isEmpty)
+                        .disabled(sshBridge.isConnected || sshBridge.isConnecting || sshUsername.isEmpty || sshPassword.isEmpty)
                     }
                     TextField("Watch Wi-Fi address", text: $sshHost)
                         .textInputAutocapitalization(.never)
@@ -370,20 +408,33 @@ struct ContentView: View {
                     Button { Task { await connectSSHOverWiFi() } } label: {
                         Label("Connect over Wi-Fi", systemImage: "wifi")
                     }
-                    .disabled(sshBridge.isConnected || sshUsername.isEmpty || sshPassword.isEmpty || sshHost.isEmpty)
+                    .disabled(sshBridge.isConnected || sshBridge.isConnecting || sshUsername.isEmpty || sshPassword.isEmpty || sshHost.isEmpty)
                     Text("For first setup, connect over Wi-Fi SSH. Compare the fingerprint with the one from trusted SSH before approving it.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if sshBridge.isConnected {
+                        Button("Disconnect SSH", role: .destructive) {
+                            sshBridge.disconnect()
+                            sshPassword = ""
+                        }
+                    }
                     if let fingerprint = sshBridge.observedHostKeyFingerprint {
-                        Text("SSH fingerprint: \(fingerprint)")
-                            .font(.footnote.monospaced())
-                            .textSelection(.enabled)
-                        Button("Trust fingerprint after checking it") {
-                            do {
-                                try sshBridge.approveObservedHostKey()
-                            } catch {
-                                installerAlertMessage = error.localizedDescription
-                                showingInstallerAlert = true
+                        if let pinned = sshBridge.pinnedHostKeyFingerprint {
+                            Text("Pinned fingerprint: \(pinned)")
+                                .font(.footnote.monospaced())
+                                .textSelection(.enabled)
+                            Text("Observed fingerprint: \(fingerprint)")
+                                .font(.footnote.monospaced())
+                                .textSelection(.enabled)
+                            Button("Replace pinned fingerprint…", role: .destructive) {
+                                showingPinResetConfirmation = true
+                            }
+                        } else {
+                            Text("SSH fingerprint: \(fingerprint)")
+                                .font(.footnote.monospaced())
+                                .textSelection(.enabled)
+                            Button("Trust fingerprint after checking it") {
+                                approveHostKey()
                             }
                         }
                     }
@@ -400,7 +451,9 @@ struct ContentView: View {
                         showingPackageConfirmation = true
                     } label: {
                         if packageInstallIsRunning {
-                            ProgressView("Installing package")
+                            ProgressView(value: packageInstallProgress) {
+                                Text("Installing package")
+                            }
                         } else {
                             Label("Install on watch", systemImage: "arrow.down.to.line")
                         }
@@ -413,6 +466,7 @@ struct ContentView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { showingSSHInstaller = false }
+                        .disabled(packageInstallIsRunning)
                 }
             }
             .fileImporter(
@@ -424,6 +478,12 @@ struct ContentView: View {
                     guard let url = try result.get().first else { return }
                     let hasAccess = url.startAccessingSecurityScopedResource()
                     defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
+                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    guard size > 0, size <= 100 * 1024 * 1024 else {
+                        installerAlertMessage = "Choose a non-empty .ipk package smaller than 100 MB."
+                        showingInstallerAlert = true
+                        return
+                    }
                     selectedPackageData = try Data(contentsOf: url)
                     selectedPackageName = url.lastPathComponent
                 } catch {
@@ -441,7 +501,19 @@ struct ContentView: View {
                 }
                 Button("Cancel", role: .cancel) { }
             } message: {
-                Text("This installs the selected package using the watch’s opkg package manager.")
+                Text("This installs \(selectedPackageName) (\((selectedPackageData?.count ?? 0) / 1024) KB) on \(resolvedWatchName) using the watch’s opkg package manager.")
+            }
+            .confirmationDialog(
+                "Replace the pinned SSH fingerprint?",
+                isPresented: $showingPinResetConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Replace fingerprint", role: .destructive) {
+                    approveHostKey()
+                }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("Only do this if you verified the new fingerprint through a trusted SSH connection. A changed fingerprint can also mean another device is impersonating your watch.")
             }
             .alert("Watch app installation", isPresented: $showingInstallerAlert) {
                 Button("OK", role: .cancel) { }
@@ -451,13 +523,22 @@ struct ContentView: View {
         }
     }
 
+    private func approveHostKey() {
+        do {
+            try sshBridge.approveObservedHostKey()
+        } catch {
+            installerAlertMessage = error.localizedDescription
+            showingInstallerAlert = true
+        }
+    }
+
     private func connectSSHBridge() async {
         guard let identifier = bluetooth.activeWatchIdentifier else { return }
         do {
             try await sshBridge.connect(
                 to: bluetooth,
                 watchIdentifier: identifier,
-                username: sshUsername,
+                username: sshUsername.trimmingCharacters(in: .whitespacesAndNewlines),
                 password: sshPassword
             )
         } catch {
@@ -468,7 +549,7 @@ struct ContentView: View {
 
     private func connectSSHOverWiFi() async {
         do {
-            try await sshBridge.connectOverWiFi(host: sshHost, watchIdentifier: bluetooth.activeWatchIdentifier, username: sshUsername, password: sshPassword)
+            try await sshBridge.connectOverWiFi(host: sshHost, watchIdentifier: bluetooth.activeWatchIdentifier, username: sshUsername.trimmingCharacters(in: .whitespacesAndNewlines), password: sshPassword)
         } catch {
             installerAlertMessage = error.localizedDescription
             showingInstallerAlert = true
@@ -478,13 +559,16 @@ struct ContentView: View {
     private func installSelectedPackage() async {
         guard let data = selectedPackageData else { return }
         packageInstallIsRunning = true
+        packageInstallProgress = 0
         defer { packageInstallIsRunning = false }
         do {
             let output = try await sshBridge.installPackage(
                 data: data,
                 fileName: selectedPackageName,
                 confirmed: true
-            )
+            ) { progress in
+                packageInstallProgress = progress
+            }
             installerAlertMessage = output.isEmpty ? "Package installation finished." : output
             showingInstallerAlert = true
         } catch {
@@ -498,6 +582,7 @@ struct ContentView: View {
             Form {
                 Section {
                     Toggle("Use current location", isOn: $weatherUseCurrentLocation)
+                        .onChange(of: weatherUseCurrentLocation) { _ in lastWeatherSyncTime = 0 }
                     if !weatherUseCurrentLocation {
                         TextField("Latitude", text: $weatherLatitude)
                             .keyboardType(.numbersAndPunctuation)
@@ -512,13 +597,30 @@ struct ContentView: View {
 
                 Section {
                     SecureField("OpenWeather API key", text: $weatherAPIKey)
+                        .onSubmit { Task { await syncWeatherAutomaticallyIfNeeded(force: true) } }
                 } header: {
                     Text("Weather provider")
+                } footer: {
+                    Text("Create a free key at openweathermap.org. It is stored in the Keychain and sent only to OpenWeather, together with coordinates rounded to about 1 km.")
+                }
+
+                if lastWeatherSyncTime > 0 || !weatherLastError.isEmpty {
+                    Section {
+                        if lastWeatherSyncTime > 0 {
+                            LabeledContent("Last synced",
+                                           value: Date(timeIntervalSince1970: lastWeatherSyncTime)
+                                               .formatted(date: .abbreviated, time: .shortened))
+                        }
+                        if !weatherLastError.isEmpty {
+                            Text(weatherLastError)
+                                .foregroundStyle(.red)
+                        }
+                    }
                 }
 
                 Section {
                     Button {
-                        Task { await syncWeather() }
+                        Task { await syncWeather(showErrors: true, dismissOnSuccess: true) }
                     } label: {
                         if weatherIsLoading {
                             ProgressView("Syncing weather")
@@ -534,7 +636,10 @@ struct ContentView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showingWeatherSettings = false }
+                    Button("Done") {
+                        showingWeatherSettings = false
+                        Task { await syncWeatherAutomaticallyIfNeeded(force: true) }
+                    }
                 }
             }
             .alert("Weather", isPresented: $showingWeatherAlert) {
@@ -559,6 +664,13 @@ struct ContentView: View {
     }
 
     private func unpairWatch() {
+        if let identifier = bluetooth.activeWatchIdentifier {
+            sshBridge.deleteHostKeyPin(for: identifier)
+        }
+        sshBridge.disconnect()
+        sshPassword = ""
+        selectedPackageData = nil
+        selectedPackageName = ""
         bluetooth.unpair()
         selectedWatchName = ""
         showingWeatherSettings = false
@@ -587,7 +699,7 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func syncWeather(showErrors: Bool = true) async {
+    private func syncWeather(showErrors: Bool = true, dismissOnSuccess: Bool = false) async {
         weatherIsLoading = true
         defer { weatherIsLoading = false }
         do {
@@ -598,8 +710,8 @@ struct ContentView: View {
                 latitude = location.coordinate.latitude
                 longitude = location.coordinate.longitude
             } else {
-                guard let savedLatitude = Double(weatherLatitude.trimmingCharacters(in: .whitespacesAndNewlines)),
-                      let savedLongitude = Double(weatherLongitude.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                guard let savedLatitude = parseCoordinate(weatherLatitude),
+                      let savedLongitude = parseCoordinate(weatherLongitude) else {
                     throw WeatherForecastError.invalidCoordinates
                 }
                 latitude = savedLatitude
@@ -610,19 +722,25 @@ struct ContentView: View {
                 longitude: longitude,
                 apiKey: weatherAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
             )
-            guard bluetooth.sendWeather(city: payload.city,
-                                        conditionIDs: payload.conditionIDs,
-                                        minimumTemperatures: payload.minimumTemperatures,
-                                        maximumTemperatures: payload.maximumTemperatures) else {
+            guard await bluetooth.sendWeather(city: payload.city,
+                                              conditionIDs: payload.conditionIDs,
+                                              minimumTemperatures: payload.minimumTemperatures,
+                                              maximumTemperatures: payload.maximumTemperatures) else {
+                weatherLastError = "Weather sync is not ready. Reconnect to the watch and try again."
                 if showErrors {
-                    weatherAlertMessage = "Weather sync is not ready. Reconnect to the watch and try again."
+                    weatherAlertMessage = weatherLastError
                     showingWeatherAlert = true
                 }
                 return
             }
+            // Only stamp after the watch acknowledged every write.
             lastWeatherSyncTime = Date().timeIntervalSince1970
-            showingWeatherSettings = false
+            weatherLastError = ""
+            if dismissOnSuccess {
+                showingWeatherSettings = false
+            }
         } catch {
+            weatherLastError = error.localizedDescription
             if showErrors {
                 weatherAlertMessage = error.localizedDescription
                 showingWeatherAlert = true
@@ -631,42 +749,21 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func syncWeatherAutomaticallyIfNeeded() async {
+    private func syncWeatherAutomaticallyIfNeeded(force: Bool = false) async {
         guard scenePhase == .active,
               bluetooth.connectionState == .connected,
               bluetooth.weatherAvailable,
               !weatherIsLoading,
               !weatherAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              Date().timeIntervalSince1970 - lastWeatherSyncTime >= 30 * 60 else { return }
-        await syncWeather()
-    }
-}
-
-private final class PhoneFinderNotifications: NSObject, UNUserNotificationCenterDelegate {
-    static let shared = PhoneFinderNotifications()
-
-    func enableIfNeeded() {
-        let center = UNUserNotificationCenter.current()
-        center.delegate = self
-        center.getNotificationSettings { settings in
-            guard settings.authorizationStatus == .notDetermined else { return }
-            center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        }
+              force || Date().timeIntervalSince1970 - lastWeatherSyncTime >= 30 * 60 else { return }
+        // Automatic syncs never pop alerts or close the settings sheet;
+        // failures land in weatherLastError, shown in Weather settings.
+        await syncWeather(showErrors: false)
     }
 
-    func playAlert() {
-        let content = UNMutableNotificationContent()
-        content.title = "Find my phone"
-        content.body = "Your AsteroidOS watch is looking for you."
-        content.sound = .default
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
-    }
-
-    func userNotificationCenter(_ center: UNUserNotificationCenter,
-                               willPresent notification: UNNotification,
-                               withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .sound])
+    private func parseCoordinate(_ text: String) -> Double? {
+        Double(text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: "."))
     }
 }
 
