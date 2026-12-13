@@ -59,6 +59,68 @@ GitHub Actions macOS runners can build and package an IPA for testing. A hosted 
 - Time payload: six bytes: year minus 1900, zero-based month, day, 24-hour, minute, second, in the watch’s existing format.
 - Other custom service UUIDs are listed in the Android `AsteroidUUIDS` class. Their payload encodings must be carried over without changing firmware expectations.
 
+## Debug UI flags (DEBUG builds only)
+
+The simulator has no Bluetooth, so a Debug build can be forced into any
+page/state as it would look in regular use. Release builds ignore these
+flags entirely (`DebugUIFlags` in
+`ios/Sources/AsteroidOSSyncKit/DebugUIState.swift` returns `nil` outside
+`#if DEBUG`, and no `CBCentralManager` is created when a state is forced,
+so real Bluetooth state can never overwrite it).
+
+Set a state and/or a sheet three ways (launch argument wins over
+environment, which wins over UserDefaults):
+
+| Flag | Launch argument | Environment | UserDefaults key |
+| --- | --- | --- | --- |
+| State | `--debug-ui=<state>` | `DEBUG_UI_STATE` | `debugUIState` |
+| Page (sheet) | `--debug-page=<page>` | `DEBUG_UI_PAGE` | `debugUIPage` |
+
+States (`--debug-ui`): `scan-empty` (searching, none found), `scan-found`
+(fake discovered-watches list), `connecting` (detail screen; completes to
+connected after ~8 s), `connected` (detail screen, 73 % battery,
+screenshot/weather/watch-finder/bridge features available),
+`disconnected` (detail screen; connect button reconnects),
+`bluetooth-off`, `unauthorized`, `unsupported` (scan screen with the
+matching message), `failed` (detail screen with a connection error).
+
+Pages (`--debug-page`): `weather` (weather settings sheet), `ssh`
+(watch-app SSH installer sheet). Combine with a state, e.g.
+`connected` + `ssh`.
+
+Interactions stay live as fakes: tapping scan searches then finds the
+fake watches, tapping a watch (or the connect button) goes
+connecting → connected, disconnect/unpair return to the disconnected /
+scan screens, find-my-watch and time sync are no-ops, the screenshot
+button simulates transfer progress, and manual weather sync is
+acknowledged by the fake watch. Automatic weather sync is disabled
+while a state is forced, so no real location/weather fetch fires. SSH
+over BLE has no fake peer and errors immediately; SSH over Wi-Fi still
+uses the real network path.
+
+Examples:
+
+```sh
+# Defaults (persists across launches until deleted):
+xcrun simctl spawn booted defaults write org.asteroidos.sync.ios \
+  debugUIState -string connected
+xcrun simctl spawn booted defaults write org.asteroidos.sync.ios \
+  debugUIPage -string weather
+xcrun simctl launch booted org.asteroidos.sync.ios
+# Clear again:
+xcrun simctl spawn booted defaults delete org.asteroidos.sync.ios debugUIState
+xcrun simctl spawn booted defaults delete org.asteroidos.sync.ios debugUIPage
+
+# One-off launch argument / environment:
+xcrun simctl launch booted org.asteroidos.sync.ios --debug-ui=scan-found
+SIMCTL_CHILD_DEBUG_UI_STATE=disconnected \
+  xcrun simctl launch booted org.asteroidos.sync.ios
+```
+
+CI uses the defaults form to capture `main`, `scan-found`,
+`detail-disconnected`, `detail-connected`, `weather` and `ssh` in light
+and dark into the `simulator-screenshots` artifact.
+
 ## Primary Apple references
 
 - [Core Bluetooth](https://developer.apple.com/documentation/corebluetooth)
