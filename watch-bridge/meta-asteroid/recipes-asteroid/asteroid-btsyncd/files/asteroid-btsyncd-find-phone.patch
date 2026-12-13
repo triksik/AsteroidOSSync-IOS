@@ -1,7 +1,29 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index 3c472d5..0a9ebb2 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -42,11 +42,12 @@ int main(int argc, char **argv)
+         fprintf(stderr, "Cannot connect to the D-Bus session bus.\n");
+         return 2;
+     }
+-    /* if (!bus.registerService(SERVICE_NAME)) {
+-        fprintf(stderr, "%s\n",
++    // Find-phone needs this name, but failing to own it (e.g. no D-Bus
++    // policy installed) must not take down the whole sync daemon.
++    if (!QDBusConnection::systemBus().registerService(SERVICE_NAME)) {
++        fprintf(stderr, "Find-phone unavailable: %s\n",
+                 qPrintable(QDBusConnection::systemBus().lastError().message()));
+-        exit(1);
+-    } */
++    }
+ 
+     Application app;
+     Advertisement advert;
 diff --git a/src/notificationservice.cpp b/src/notificationservice.cpp
+index 868b2e8..18468f5 100644
 --- a/src/notificationservice.cpp
 +++ b/src/notificationservice.cpp
-@@ -20,129 +20,172 @@
+@@ -20,6 +20,7 @@
  #include "common.h"
  
  #include <QDBusInterface>
@@ -9,104 +31,7 @@ diff --git a/src/notificationservice.cpp b/src/notificationservice.cpp
  #include <QXmlStreamReader>
  
  class NotificationsUpdateChrc : public Characteristic
- {
- public:
-     NotificationsUpdateChrc(QDBusConnection bus, unsigned int index, QHash<int, uint> *knownAndroidNotifs, Service *service)
-       : Characteristic(bus, index, NOTI_UPD_UUID, {"encrypt-authenticated-write"}, service, service), mKnownAndroidNotifs(knownAndroidNotifs) {}
- 
- public slots:
-     void WriteValue(QByteArray value, QVariantMap)
-     {
-         int id = 0;
-         uint replacesId;
-         QString packageName, appName, appIcon, summary, body, vibrate = nullptr;
- 
-         mReader.addData(value);
- 
-         if(value.endsWith("</insert>")) {
-             if(mReader.readNextStartElement() && mReader.name() == "insert") {
-                 while(mReader.readNextStartElement()) {
-                     if(mReader.name() == "pn") packageName = mReader.readElementText();
-                     else if(mReader.name() == "id") id = mReader.readElementText().toInt();
-                     else if(mReader.name() == "an") appName = mReader.readElementText();
-                     else if(mReader.name() == "ai") appIcon = mReader.readElementText();
-                     else if(mReader.name() == "su") summary = mReader.readElementText();
-                     else if(mReader.name() == "bo") body = mReader.readElementText();
-                     else if(mReader.name() == "vb") vibrate = mReader.readElementText();
-                     else mReader.skipCurrentElement();
-                 }
-                 mReader.clear();
- 
-                 replacesId = mKnownAndroidNotifs->value(id, 0);
- 
-                 QVariantMap hints;
-                 hints.insert("x-nemo-preview-body", body);
-                 hints.insert("x-nemo-preview-summary", summary);
- 
-                 if (vibrate == nullptr) // for backwards compatibility
-                     hints.insert("x-nemo-feedback", "notif_strong");
-                 else if (vibrate.compare("none") == 0)
-                     hints.insert("x-nemo-feedback", "notif_silent");
-                 else if (vibrate.compare("normal") == 0)
-                     hints.insert("x-nemo-feedback", "notif_normal");
-                 else if (vibrate.compare("strong") == 0)
-                     hints.insert("x-nemo-feedback", "notif_strong");
-                 else if (vibrate.compare("ringtone") == 0)
-                     hints.insert("x-nemo-feedback", "ringtone");
-                 else
-                     hints.insert("x-nemo-feedback", "notif_strong");
- 
-                 hints.insert("urgency", 3);
- 
-                 QList<QVariant> argumentList;
-                 argumentList << appName;
-                 argumentList << replacesId;
-                 argumentList << appIcon;
-                 argumentList << summary;
-                 argumentList << body;
-                 argumentList << QStringList(); // actions
-                 argumentList << hints;
-                 argumentList << (int) 0;    // timeout
- 
-                 static QDBusInterface notifyApp(NOTIFICATIONS_SERVICE_NAME, NOTIFICATIONS_PATH_BASE, NOTIFICATIONS_MAIN_IFACE);
-                 QDBusMessage reply = notifyApp.callWithArgumentList(QDBus::AutoDetect, "Notify", argumentList);
-                 if(reply.type() == QDBusMessage::ErrorMessage) {
-                     fprintf(stderr, "NotificationsUpdateChrc::writeValue: D-Bus Error: %s\n", reply.errorMessage().toStdString().c_str());
-                 }
- 
-                 if(!replacesId) {
-                     if(reply.arguments().size() > 0)
-                         mKnownAndroidNotifs->insert(id, reply.arguments()[0].toUInt());
-                 }
-             } else
-                 mReader.clear();
-         } else if(value.endsWith("</removed>")) {
-             if(mReader.readNextStartElement() && mReader.name() == "removed") {
-                 while(mReader.readNextStartElement())
-                     if(mReader.name() == "id") id = mReader.readElementText().toInt();
-                 mReader.clear();
- 
-                 replacesId = mKnownAndroidNotifs->value(id, 0);
-                 if(replacesId) {
-                     QList<QVariant> argumentList;
-                     argumentList << replacesId;
- 
-                     static QDBusInterface notifyApp(NOTIFICATIONS_SERVICE_NAME, NOTIFICATIONS_PATH_BASE, NOTIFICATIONS_MAIN_IFACE);
-                     QDBusMessage reply = notifyApp.callWithArgumentList(QDBus::AutoDetect, "CloseNotification", argumentList);
-                     if(reply.type() == QDBusMessage::ErrorMessage)
-                         fprintf(stderr, "NotificationsUpdateChrc::writeValue: D-Bus Error: %s\n", reply.errorMessage().toStdString().c_str());
- 
-                     mKnownAndroidNotifs->remove(id);
-                 }
-             } else
-                 mReader.clear();
-         }
-     }
- 
- private:
-     QHash<int, uint> *mKnownAndroidNotifs;
-     QXmlStreamReader mReader;
- };
+@@ -124,13 +125,53 @@ private:
  
  class NotificationsFeedbackChrc : public Characteristic
  {
@@ -128,7 +53,7 @@ diff --git a/src/notificationservice.cpp b/src/notificationservice.cpp
 +    void StartNotify() { m_notifying = true; }
 +    void StopNotify() { m_notifying = false; }
 +
- private:
++private:
 +    bool sendFindPhone()
 +    {
 +        if (!m_notifying)
@@ -155,42 +80,16 @@ diff --git a/src/notificationservice.cpp b/src/notificationservice.cpp
 +signals:
 +    void valueChanged();
 +
-+private:
+ private:
      QHash<int, uint> *mKnownAndroidNotifs;
 +    QByteArray m_value;
 +    bool m_notifying;
  };
  
  NotificationService::NotificationService(int index, QDBusConnection bus, QObject *parent) : Service(bus, index, NOTIF_UUID, parent)
- {
-     addCharacteristic(new NotificationsUpdateChrc(bus, 0, &mKnownAndroidNotifs, this));
-     addCharacteristic(new NotificationsFeedbackChrc(bus, 1, &mKnownAndroidNotifs, this));
-     QDBusConnection::sessionBus().connect(NOTIFICATIONS_SERVICE_NAME, NOTIFICATIONS_PATH_BASE,
-         NOTIFICATIONS_MAIN_IFACE, "NotificationClosed", this, SLOT(NotificationClosed(uint, uint)));
- }
- 
- void NotificationService::NotificationClosed(uint replacesId, uint) {
-     int id = mKnownAndroidNotifs.key(replacesId, 0);
+@@ -146,3 +187,5 @@ void NotificationService::NotificationClosed(uint replacesId, uint) {
      if(id)
          mKnownAndroidNotifs.remove(id);
  }
 +
 +#include "notificationservice.moc"
-diff --git a/src/main.cpp b/src/main.cpp
---- a/src/main.cpp
-+++ b/src/main.cpp
-@@ -42,11 +42,11 @@
-         fprintf(stderr, "Cannot connect to the D-Bus session bus.\n");
-         return 2;
-     }
--    /* if (!bus.registerService(SERVICE_NAME)) {
-+    if (!QDBusConnection::systemBus().registerService(SERVICE_NAME)) {
-         fprintf(stderr, "%s\n",
-                 qPrintable(QDBusConnection::systemBus().lastError().message()));
--        exit(1);
--    } */
-+        return 1;
-+    }
- 
-     Application app;
-     Advertisement advert;
