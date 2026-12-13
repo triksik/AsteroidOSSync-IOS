@@ -17,6 +17,10 @@ public enum AsteroidSSHBridgeError: LocalizedError {
     case invalidPackage
     case confirmationRequired
     case notConnected
+    case authenticationFailed
+    case invalidHost
+    case keychainFailure(OSStatus)
+    case alreadyConnecting
 
     public var errorDescription: String? {
         switch self {
@@ -34,6 +38,14 @@ public enum AsteroidSSHBridgeError: LocalizedError {
             return "Confirm the package installation before continuing."
         case .notConnected:
             return "Connect to the watch over SSH first."
+        case .authenticationFailed:
+            return "SSH authentication failed. Check the username and password."
+        case .invalidHost:
+            return "Enter the watch Wi-Fi address without a scheme or port, for example 192.168.1.20."
+        case .keychainFailure:
+            return "Could not save the SSH fingerprint in the Keychain."
+        case .alreadyConnecting:
+            return "An SSH connection attempt is already in progress."
         }
     }
 }
@@ -43,6 +55,10 @@ public enum AsteroidSSHBridgeError: LocalizedError {
 @MainActor
 public final class AsteroidSSHBridgeClient: ObservableObject {
     @Published public private(set) var isConnected = false
+    @Published public private(set) var isConnecting = false
+    /// Fingerprint already pinned for the active account, if any, so the UI
+    /// can show pinned vs. observed when a key changes.
+    @Published public private(set) var pinnedHostKeyFingerprint: String?
     @Published public private(set) var observedHostKeyFingerprint: String?
     @Published public private(set) var status = "Not connected"
 
@@ -55,6 +71,10 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
     private var sshClient: SSHClient?
     private var activeHostKeyAccount: String?
     private var localPort: NWEndpoint.Port?
+    private var bridgeFailureSubscription: AnyCancellable?
+    private var pendingBridgeBytes = Data()
+    private var keepaliveTask: Task<Void, Never>?
+    private var installInProgress = false
 
     public init() {}
 
@@ -66,20 +86,35 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
         username: String,
         password: String
     ) async throws {
+        guard !isConnecting else { throw AsteroidSSHBridgeError.alreadyConnecting }
         guard bluetooth.watchBridgeAvailable,
               bluetooth.connectionState == .connected else {
             throw AsteroidSSHBridgeError.watchBridgeUnavailable
         }
+        isConnecting = true
+        defer { isConnecting = false }
         disconnect()
         self.bluetooth = bluetooth
         activeHostKeyAccount = watchIdentifier.uuidString
         observedHostKeyFingerprint = nil
+        // Give the watch a clean SSH session: it resets its socket when the
+        // indication subscription ends. Without this, a retry after host-key
+        // rejection writes a new handshake into the old sshd session.
+        await bluetooth.resetBridgeSubscription()
         bridgeSubscription = bluetooth.bridgeDataReceived.sink { [weak self] data in
             Task { @MainActor in self?.sendToLocalSSH(data) }
+        }
+        bridgeFailureSubscription = bluetooth.bridgeWriteFailed.sink { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isConnected || self.isConnecting else { return }
+                self.disconnect()
+                self.status = "BLE bridge write failed; SSH disconnected"
+            }
         }
 
         let port = try await startLoopbackListener()
         let pinnedFingerprint = SSHHostKeyPinStore.load(account: watchIdentifier.uuidString)
+        pinnedHostKeyFingerprint = pinnedFingerprint
         let validator = PinnedWatchHostKey(expectedFingerprint: pinnedFingerprint)
         status = "Verifying watch SSH identity"
 
@@ -95,10 +130,11 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
             sshClient = client
             isConnected = true
             status = "SSH connected"
+            startKeepalive()
         } catch {
             localConnection?.cancel()
             localConnection = nil
-            if let fingerprint = validator.observedFingerprint {
+            if let fingerprint = validator.observedFingerprint, fingerprint != pinnedFingerprint {
                 observedHostKeyFingerprint = fingerprint
                 if pinnedFingerprint == nil {
                     status = "Watch identity needs approval"
@@ -107,19 +143,30 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
                 status = "Watch identity changed"
                 throw AsteroidSSHBridgeError.hostKeyChanged(fingerprint)
             }
+            // The key matched (or none was seen): this is an auth/transport
+            // failure, not a fingerprint change. Never offer pin approval.
+            observedHostKeyFingerprint = nil
             status = "SSH connection failed"
-            throw error
+            throw AsteroidSSHBridgeError.authenticationFailed
         }
     }
 
     public func connectOverWiFi(host: String, port: Int = 22, watchIdentifier: UUID? = nil, username: String, password: String) async throws {
+        guard !isConnecting else { throw AsteroidSSHBridgeError.alreadyConnecting }
         let cleanedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanedHost.isEmpty, (1...65535).contains(port) else { throw AsteroidSSHBridgeError.watchBridgeUnavailable }
+        guard !cleanedHost.isEmpty, (1...65535).contains(port),
+              !cleanedHost.contains("://"), !cleanedHost.contains("/"),
+              !cleanedHost.contains(" "), !cleanedHost.contains(":") else {
+            throw AsteroidSSHBridgeError.invalidHost
+        }
+        isConnecting = true
+        defer { isConnecting = false }
         disconnect()
         let pinAccount = watchIdentifier?.uuidString ?? "host:\(cleanedHost.lowercased()):\(port)"
         activeHostKeyAccount = pinAccount
         observedHostKeyFingerprint = nil
         let pinned = SSHHostKeyPinStore.load(account: pinAccount)
+        pinnedHostKeyFingerprint = pinned
         let validator = PinnedWatchHostKey(expectedFingerprint: pinned)
         status = "Verifying Wi-Fi SSH identity"
         do {
@@ -129,8 +176,9 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
             sshClient = client
             isConnected = true
             status = "Wi-Fi SSH connected"
+            startKeepalive()
         } catch {
-            if let fingerprint = validator.observedFingerprint {
+            if let fingerprint = validator.observedFingerprint, fingerprint != pinned {
                 observedHostKeyFingerprint = fingerprint
                 if pinned == nil {
                     status = "Watch identity needs approval"
@@ -139,8 +187,9 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
                 status = "Watch identity changed"
                 throw AsteroidSSHBridgeError.hostKeyChanged(fingerprint)
             }
+            observedHostKeyFingerprint = nil
             status = "Wi-Fi SSH connection failed"
-            throw error
+            throw AsteroidSSHBridgeError.authenticationFailed
         }
     }
 
@@ -148,7 +197,9 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
         guard let account = activeHostKeyAccount, let fingerprint = observedHostKeyFingerprint else {
             throw AsteroidSSHBridgeError.hostKeyTrustRequired("No SSH fingerprint was observed.")
         }
-        SSHHostKeyPinStore.save(fingerprint, account: account)
+        try SSHHostKeyPinStore.save(fingerprint, account: account)
+        pinnedHostKeyFingerprint = fingerprint
+        observedHostKeyFingerprint = nil
         status = "SSH identity saved. Connect again to continue."
     }
 
@@ -158,9 +209,19 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
         }
         try approveObservedHostKey()
     }
+    /// Forget the pinned host key for a watch (used on unpair).
+    public func deleteHostKeyPin(for watchIdentifier: UUID) {
+        SSHHostKeyPinStore.delete(account: watchIdentifier.uuidString)
+        if activeHostKeyAccount == watchIdentifier.uuidString {
+            pinnedHostKeyFingerprint = nil
+            observedHostKeyFingerprint = nil
+        }
+    }
+
     /// Uploads a selected .ipk to one fixed temporary location and runs one fixed opkg command.
     /// The caller must pass confirmed=true only after showing the package name and asking the user.
-    public func installPackage(data: Data, fileName: String, confirmed: Bool) async throws -> String {
+    public func installPackage(data: Data, fileName: String, confirmed: Bool,
+                               progress: (@MainActor (Double) -> Void)? = nil) async throws -> String {
         guard confirmed else { throw AsteroidSSHBridgeError.confirmationRequired }
         guard !data.isEmpty, data.count <= 100 * 1024 * 1024,
               URL(fileURLWithPath: fileName).pathExtension.lowercased() == "ipk" else {
@@ -170,27 +231,34 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
             throw AsteroidSSHBridgeError.notConnected
         }
 
-        let remotePath = "/tmp/asteroidos-sync-ios-upload.ipk"
+        installInProgress = true
+        defer { installInProgress = false }
+        // Unique path: a predictable /tmp name is symlink-plantable by
+        // another process on the watch.
+        let remotePath = "/tmp/asteroidos-sync-ios-\(UUID().uuidString).ipk"
         return try await sshClient.withSFTP { sftp in
-            try await sftp.withFile(filePath: remotePath, flags: [.write, .forceCreate]) { file in
-                var offset = 0
-                while offset < data.count {
-                    let end = min(offset + 32_000, data.count)
-                    var buffer = ByteBufferAllocator().buffer(capacity: end - offset)
-                    buffer.writeBytes(data[offset..<end])
-                    try await file.write(buffer, at: UInt64(offset))
-                    offset = end
-                }
-            }
             do {
+                try await sftp.withFile(filePath: remotePath, flags: [.write, .forceCreate]) { file in
+                    var offset = 0
+                    while offset < data.count {
+                        let end = min(offset + 32_000, data.count)
+                        var buffer = ByteBufferAllocator().buffer(capacity: end - offset)
+                        buffer.writeBytes(data[offset..<end])
+                        try await file.write(buffer, at: UInt64(offset))
+                        offset = end
+                        await progress?(Double(offset) / Double(data.count))
+                    }
+                }
                 let response = try await sshClient.executeCommand(
-                "opkg install /tmp/asteroidos-sync-ios-upload.ipk",
-                maxResponseSize: 64 * 1024,
+                    "opkg install \(remotePath)",
+                    maxResponseSize: 1024 * 1024,
                     mergeStreams: true
                 )
                 try? await sftp.remove(at: remotePath)
-                return response.getString(at: response.readerIndex, length: response.readableBytes) ?? ""
+                let output = response.getString(at: response.readerIndex, length: response.readableBytes) ?? ""
+                return String(output.suffix(16 * 1024))
             } catch {
+                // Clean up partial uploads too, not just failed installs.
                 try? await sftp.remove(at: remotePath)
                 throw error
             }
@@ -198,8 +266,14 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
     }
 
     public func disconnect() {
+        keepaliveTask?.cancel()
+        keepaliveTask = nil
         bridgeSubscription?.cancel()
         bridgeSubscription = nil
+        bridgeFailureSubscription?.cancel()
+        bridgeFailureSubscription = nil
+        pendingBridgeBytes.removeAll()
+        observedHostKeyFingerprint = nil
         listenerReadyContinuation?.resume(throwing: AsteroidSSHBridgeError.localListenerFailed)
         listenerReadyContinuation = nil
         listener?.cancel()
@@ -215,6 +289,28 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
         localPort = nil
         isConnected = false
         status = "Not connected"
+    }
+
+    /// The watch resets its bridge socket after 30 s without traffic, so an
+    /// idle-but-connected session must generate some. A trivial command on a
+    /// separate SSH channel every 20 s keeps it alive and detects death.
+    private func startKeepalive() {
+        keepaliveTask?.cancel()
+        keepaliveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 20 * 1_000_000_000)
+                guard let self, !Task.isCancelled, self.isConnected,
+                      let client = self.sshClient, client.isConnected else { return }
+                if self.installInProgress { continue }
+                do {
+                    _ = try await client.executeCommand("true", maxResponseSize: 1024, mergeStreams: true)
+                } catch {
+                    self.isConnected = false
+                    self.status = "SSH connection lost"
+                    return
+                }
+            }
+        }
     }
 
     private func startLoopbackListener() async throws -> NWEndpoint.Port {
@@ -260,7 +356,17 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
                     return
                 }
                 self.localConnection = connection
+                // One local connection only: close the listener so nothing
+                // else on the device can reach the BLE bridge afterwards.
+                self.listener?.cancel()
+                self.listener = nil
+                self.localPort = nil
                 connection.start(queue: self.queue)
+                if !self.pendingBridgeBytes.isEmpty {
+                    let buffered = self.pendingBridgeBytes
+                    self.pendingBridgeBytes.removeAll()
+                    self.sendToLocalSSH(buffered)
+                }
                 self.receiveFromLocalSSH(connection)
             }
         }
@@ -295,7 +401,15 @@ public final class AsteroidSSHBridgeClient: ObservableObject {
     }
 
     private func sendToLocalSSH(_ data: Data) {
-        guard !data.isEmpty, let connection = localConnection else { return }
+        guard !data.isEmpty else { return }
+        guard let connection = localConnection else {
+            // Watch spoke before Citadel connected locally; buffer briefly
+            // instead of dropping handshake bytes.
+            if pendingBridgeBytes.count + data.count <= 256 * 1024 {
+                pendingBridgeBytes.append(data)
+            }
+            return
+        }
         connection.send(content: data, completion: .contentProcessed { [weak self] error in
             guard error != nil else { return }
             Task { @MainActor in
@@ -363,18 +477,37 @@ private enum SSHHostKeyPinStore {
         return String(data: data, encoding: .utf8)
     }
 
-    static func save(_ fingerprint: String, account: String) {
+    static func save(_ fingerprint: String, account: String) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
         let data = Data(fingerprint.utf8)
-        let attributes = [kSecValueData as String: data]
-        if SecItemUpdate(query as CFDictionary, attributes as CFDictionary) == errSecItemNotFound {
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if updateStatus == errSecItemNotFound {
             var insert = query
             insert[kSecValueData as String] = data
-            SecItemAdd(insert as CFDictionary, nil)
+            insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let addStatus = SecItemAdd(insert as CFDictionary, nil)
+            guard addStatus == errSecSuccess else {
+                throw AsteroidSSHBridgeError.keychainFailure(addStatus)
+            }
+        } else if updateStatus != errSecSuccess {
+            throw AsteroidSSHBridgeError.keychainFailure(updateStatus)
         }
+    }
+
+    static func delete(account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
     }
 }
