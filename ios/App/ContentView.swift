@@ -38,6 +38,12 @@ struct ContentView: View {
     @State private var showingPinResetConfirmation = false
 
     private var showingWatchDetails: Bool {
+        // Debug UI override wins over any stale selectedWatchName, so
+        // scan states show the scan screen and detail states the detail
+        // screen exactly as flagged. Never taken in Release.
+        if bluetooth.isDebugUIOverrideActive {
+            return bluetooth.debugShowsWatchDetails
+        }
         if !selectedWatchName.isEmpty { return true }
         switch bluetooth.connectionState {
         case .connecting, .connected:
@@ -73,6 +79,12 @@ struct ContentView: View {
                 }
             }
             .onAppear {
+                presentDebugPageIfNeeded()
+                if bluetooth.isDebugUIOverrideActive {
+                    // Forced state must not be disturbed by the normal
+                    // scan/reconnect/weather-sync startup paths.
+                    return
+                }
                 if selectedWatchName.isEmpty, showingWatchDetails {
                     selectedWatchName = bluetooth.activeWatchName.isEmpty ? "AsteroidOS watch" : bluetooth.activeWatchName
                 } else if !showingWatchDetails {
@@ -81,11 +93,15 @@ struct ContentView: View {
                 Task { await syncWeatherAutomaticallyIfNeeded() }
             }
             .onChange(of: bluetooth.availability) { availability in
-                if availability == .poweredOn, !showingWatchDetails {
+                if availability == .poweredOn, !showingWatchDetails,
+                   !bluetooth.isDebugUIOverrideActive {
                     bluetooth.startScanning()
                 }
             }
             .onChange(of: bluetooth.connectionState) { state in
+                // In debug override, fake transitions must not stamp
+                // selectedWatchName or fire real weather fetches.
+                guard !bluetooth.isDebugUIOverrideActive else { return }
                 switch state {
                 case .connecting, .connected:
                     if selectedWatchName.isEmpty {
@@ -99,7 +115,9 @@ struct ContentView: View {
                 }
             }
             .onChange(of: bluetooth.weatherAvailable) { available in
-                if available { Task { await syncWeatherAutomaticallyIfNeeded() } }
+                if available, !bluetooth.isDebugUIOverrideActive {
+                    Task { await syncWeatherAutomaticallyIfNeeded() }
+                }
             }
             .onChange(of: weatherAPIKey) { key in
                 // Persist only; syncing on every keystroke fires fetches
@@ -175,6 +193,9 @@ struct ContentView: View {
     }
 
     private var resolvedWatchName: String {
+        if bluetooth.isDebugUIOverrideActive, !bluetooth.activeWatchName.isEmpty {
+            return bluetooth.activeWatchName
+        }
         if !selectedWatchName.isEmpty { return selectedWatchName }
         if !bluetooth.activeWatchName.isEmpty { return bluetooth.activeWatchName }
         return "AsteroidOS watch"
@@ -650,6 +671,21 @@ struct ContentView: View {
         }
     }
 
+    /// DEBUG-only: auto-present the sheet named by --debug-page /
+    /// DEBUG_UI_PAGE / debugUIPage (weather, ssh). No-op in Release.
+    private func presentDebugPageIfNeeded() {
+        guard let page = DebugUIFlags.page else { return }
+        // Next runloop turn so the sheet presents after first layout.
+        DispatchQueue.main.async {
+            switch page {
+            case .weather:
+                showingWeatherSettings = true
+            case .ssh:
+                showingSSHInstaller = true
+            }
+        }
+    }
+
     private func selectWatch(_ watch: WatchCandidate) {
         selectedWatchName = watch.name
         bluetooth.connect(to: watch)
@@ -750,7 +786,10 @@ struct ContentView: View {
 
     @MainActor
     private func syncWeatherAutomaticallyIfNeeded(force: Bool = false) async {
-        guard scenePhase == .active,
+        // Fake availability must never trigger a real location/weather
+        // fetch. Manual "Sync weather" remains available for UI testing.
+        guard !bluetooth.isDebugUIOverrideActive,
+              scenePhase == .active,
               bluetooth.connectionState == .connected,
               bluetooth.weatherAvailable,
               !weatherIsLoading,
