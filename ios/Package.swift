@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "AsteroidOSSyncKit",
-    platforms: [.iOS(.v16)],
+    platforms: [.iOS(.v16), .macOS(.v13)], // macOS lets `swift test` run on CI hosts
     products: [
         .library(name: "AsteroidOSSyncKit", targets: ["AsteroidOSSyncKit"])
     ],
@@ -20,6 +20,10 @@ let package = Package(
                 .product(name: "NIOSSH", package: "swift-nio-ssh"),
                 .product(name: "NIO", package: "swift-nio")
             ]
+        ),
+        .testTarget(
+            name: "AsteroidOSSyncKitTests",
+            dependencies: ["AsteroidOSSyncKit"]
         )
     ]
 )
