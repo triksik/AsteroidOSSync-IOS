@@ -138,19 +138,180 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     private var activeWrite: PendingBLEWrite?
     private var bridgeResetContinuation: CheckedContinuation<Void, Never>?
 
+    /// DEBUG-only fake UI state (see DebugUIState.swift). Always nil in
+    /// Release because DebugUIFlags.state is compiled out there. When set,
+    /// no CBCentralManager is created and every action below is simulated,
+    /// so the simulator can show every page as in regular use.
+    public let debugUIState: DebugUIState?
+    public var isDebugUIOverrideActive: Bool { debugUIState != nil }
+    /// Whether the debug override currently shows the watch-detail screen.
+    /// Derived from live (fake) state so toggles move between screens the
+    /// way regular use does, and a stale selectedWatchName cannot win.
+    public var debugShowsWatchDetails: Bool {
+        switch connectionState {
+        case .connecting, .connected, .failed:
+            return true
+        case .idle, .scanning:
+            return availability == .poweredOn && !activeWatchName.isEmpty
+        }
+    }
+    private var debugTransition: DispatchWorkItem?
+
     public override init() {
         isTimeSyncEnabled = UserDefaults.standard.object(forKey: Self.timeSyncPreferenceKey) as? Bool ?? true
+        debugUIState = DebugUIFlags.state
         super.init()
-        central = CBCentralManager(
-            delegate: self,
-            queue: .main,
-            options: [CBCentralManagerOptionRestoreIdentifierKey: "org.asteroidos.sync.ios.central"]
-        )
+        if let debugUIState {
+            // No central manager at all: the simulator would only report
+            // .unsupported and overwrite the forced state, and creating one
+            // can also trigger a Bluetooth permission prompt.
+            applyDebugUIState(debugUIState)
+        } else {
+            central = CBCentralManager(
+                delegate: self,
+                queue: .main,
+                options: [CBCentralManagerOptionRestoreIdentifierKey: "org.asteroidos.sync.ios.central"]
+            )
+        }
+    }
+
+    // MARK: - Debug UI override (DEBUG builds only; see DebugUIState.swift)
+
+    private static let debugWatchName = "AsteroidOS watch"
+    private static var debugDiscoveredWatches: [WatchCandidate] {
+        // Fixed UUIDs so the fake list is stable across relaunches.
+        [
+            WatchCandidate(id: UUID(uuidString: "00000000-0000-4000-8000-000000000001")!,
+                           name: "AsteroidOS watch"),
+            WatchCandidate(id: UUID(uuidString: "00000000-0000-4000-8000-000000000002")!,
+                           name: "AsteroidOS watch 2"),
+            WatchCandidate(id: UUID(uuidString: "00000000-0000-4000-8000-000000000003")!,
+                           name: "AsteroidOS watch 3")
+        ]
+    }
+
+    /// Applies a fake state exactly as the UI would see it in regular use.
+    /// The initial `connecting` state completes after a delay long enough
+    /// for CI screenshots to capture it first; user-initiated connections
+    /// use a shorter delay (see scheduleDebugConnection).
+    private func applyDebugUIState(_ state: DebugUIState, watchName: String = debugWatchName) {
+        debugTransition?.cancel()
+        debugTransition = nil
+        lastWriteError = nil
+        screenshotError = nil
+        screenshotProgress = nil
+        screenshotData = nil
+        screenshotIsDownloading = false
+        // phoneFinderAvailable stays false: it would make the app request
+        // notification permission, which is not part of the UI under test.
+        phoneFinderAvailable = false
+        switch state {
+        case .scanEmpty:
+            availability = .poweredOn
+            connectionState = .scanning
+            activeWatchName = ""
+            discoveredWatches = []
+            batteryLevel = nil
+            setDebugFeaturesAvailable(false)
+        case .scanFound:
+            availability = .poweredOn
+            connectionState = .scanning
+            activeWatchName = ""
+            discoveredWatches = Self.debugDiscoveredWatches
+            batteryLevel = nil
+            setDebugFeaturesAvailable(false)
+        case .connecting:
+            availability = .poweredOn
+            connectionState = .connecting
+            activeWatchName = watchName
+            discoveredWatches = []
+            batteryLevel = nil
+            setDebugFeaturesAvailable(false)
+            scheduleDebugConnection(watchName: watchName, delay: 8)
+        case .connected:
+            availability = .poweredOn
+            connectionState = .connected
+            activeWatchName = watchName
+            discoveredWatches = []
+            batteryLevel = 73
+            setDebugFeaturesAvailable(true)
+        case .disconnected:
+            availability = .poweredOn
+            connectionState = .idle
+            activeWatchName = watchName
+            discoveredWatches = []
+            batteryLevel = nil
+            setDebugFeaturesAvailable(false)
+        case .bluetoothOff:
+            availability = .poweredOff
+            connectionState = .idle
+            activeWatchName = ""
+            discoveredWatches = []
+            batteryLevel = nil
+            setDebugFeaturesAvailable(false)
+        case .unauthorized:
+            availability = .unauthorized
+            connectionState = .idle
+            activeWatchName = ""
+            discoveredWatches = []
+            batteryLevel = nil
+            setDebugFeaturesAvailable(false)
+        case .unsupported:
+            availability = .unsupported
+            connectionState = .idle
+            activeWatchName = ""
+            discoveredWatches = []
+            batteryLevel = nil
+            setDebugFeaturesAvailable(false)
+        case .failed:
+            availability = .poweredOn
+            connectionState = .failed("Could not connect to the watch.")
+            activeWatchName = watchName
+            discoveredWatches = []
+            batteryLevel = nil
+            setDebugFeaturesAvailable(false)
+        }
+    }
+
+    private func setDebugFeaturesAvailable(_ available: Bool) {
+        screenshotAvailable = available
+        weatherAvailable = available
+        watchFinderAvailable = available
+        watchBridgeAvailable = available
+    }
+
+    private func scheduleDebugConnection(watchName: String, delay: TimeInterval) {
+        debugTransition?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isDebugUIOverrideActive,
+                  self.connectionState == .connecting else { return }
+            self.applyDebugUIState(.connected, watchName: watchName)
+        }
+        debugTransition = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     // MARK: - Scanning and connection
 
     public func startScanning() {
+        if isDebugUIOverrideActive {
+            // Fake scan: clear, search, then "find" the fake watches.
+            // (The initial scan-empty state stays empty until the user
+            // taps scan, so screenshots can capture the empty state.)
+            guard availability == .poweredOn,
+                  connectionState != .connected, connectionState != .connecting else { return }
+            debugTransition?.cancel()
+            discoveredWatches = []
+            connectionState = .scanning
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.isDebugUIOverrideActive,
+                      self.connectionState == .scanning else { return }
+                self.discoveredWatches = Self.debugDiscoveredWatches
+            }
+            debugTransition = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+            return
+        }
         guard availability == .poweredOn else { return }
         // Scanning must not overwrite the state of a live/pending connection.
         guard connectionState != .connected, connectionState != .connecting else { return }
@@ -172,6 +333,14 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     }
 
     public func stopScanning() {
+        if isDebugUIOverrideActive {
+            debugTransition?.cancel()
+            debugTransition = nil
+            if connectionState == .scanning {
+                connectionState = .idle
+            }
+            return
+        }
         scanTimeout?.cancel()
         scanTimeout = nil
         central.stopScan()
@@ -181,11 +350,22 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     }
 
     public func connect(to candidate: WatchCandidate) {
+        if isDebugUIOverrideActive {
+            guard availability == .poweredOn else { return }
+            applyDebugUIState(.connecting, watchName: candidate.name)
+            scheduleDebugConnection(watchName: candidate.name, delay: 1.2)
+            return
+        }
         guard availability == .poweredOn, let peripheral = peripherals[candidate.id] else { return }
         beginConnection(to: peripheral, name: candidate.name)
     }
 
     public func disconnect() {
+        if isDebugUIOverrideActive {
+            applyDebugUIState(.disconnected,
+                              watchName: activeWatchName.isEmpty ? Self.debugWatchName : activeWatchName)
+            return
+        }
         shouldReconnect = false
         userDisconnected = true
         reconnectWorkItem?.cancel()
@@ -200,6 +380,13 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     /// Reconnect to the previously selected watch without returning to discovery.
     /// Falls back to scanning when iOS no longer knows the peripheral.
     public func reconnectSavedWatch() {
+        if isDebugUIOverrideActive {
+            guard availability == .poweredOn else { return }
+            let name = activeWatchName.isEmpty ? Self.debugWatchName : activeWatchName
+            applyDebugUIState(.connecting, watchName: name)
+            scheduleDebugConnection(watchName: name, delay: 1.2)
+            return
+        }
         guard availability == .poweredOn else { return }
         guard let identifierString = UserDefaults.standard.string(forKey: Self.savedWatchIdentifierKey),
               let identifier = UUID(uuidString: identifierString) else {
@@ -217,6 +404,12 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
 
     /// Forget the selected watch and disconnect it if it is currently connected.
     public func unpair() {
+        if isDebugUIOverrideActive {
+            // Back to the scan screen; ContentView then calls
+            // startScanning(), which fakes finding watches again.
+            applyDebugUIState(.scanEmpty)
+            return
+        }
         UserDefaults.standard.removeObject(forKey: Self.savedWatchIdentifierKey)
         shouldReconnect = false
         userDisconnected = true
@@ -300,6 +493,12 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     /// Ask the watch to show AsteroidOS Sync's stock "find my watch" alert.
     /// This is a notification on the watch, not location tracking.
     public func findWatch() {
+        if isDebugUIOverrideActive {
+            lastWriteError = connectionState == .connected
+                ? nil
+                : "Connect to the watch before using the watch finder."
+            return
+        }
         guard activePeripheral?.state == .connected,
               let characteristic = notificationUpdateCharacteristic else {
             lastWriteError = "Connect to the watch before using the watch finder."
@@ -316,6 +515,26 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
 
     /// Ask the watch to send its current screenshot using the existing GATT protocol.
     public func requestScreenshot() {
+        if isDebugUIOverrideActive {
+            // Simulate transfer progress, then finish without data:
+            // fabricating an image would trigger the Photos save flow.
+            guard connectionState == .connected, !screenshotIsDownloading else { return }
+            screenshotError = nil
+            screenshotIsDownloading = true
+            screenshotProgress = 0
+            for step in 1...4 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(step) * 0.4) { [weak self] in
+                    guard let self, self.isDebugUIOverrideActive, self.screenshotIsDownloading else { return }
+                    if step < 4 {
+                        self.screenshotProgress = Double(step) / 4
+                    } else {
+                        self.screenshotIsDownloading = false
+                        self.screenshotProgress = nil
+                    }
+                }
+            }
+            return
+        }
         guard !screenshotIsDownloading,
               activePeripheral?.state == .connected,
               let characteristic = screenshotRequestCharacteristic,
@@ -341,6 +560,9 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     /// Send opaque SSH stream bytes through the optional watch bridge.
     /// Callers must use a real SSH implementation; this method only transports bytes.
     public func sendBridgeData(_ data: Data) -> Bool {
+        // No fake SSH peer exists; reporting failure makes the SSH layer
+        // error out immediately instead of hanging on a swallowed stream.
+        if isDebugUIOverrideActive { return false }
         guard activePeripheral?.state == .connected,
               let characteristic = bridgeCharacteristics[CBUUID(string: AsteroidProtocol.Bridge.phoneToWatch)],
               characteristic.properties.contains(.write) else { return false }
@@ -374,6 +596,7 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
 
     /// Push the current local clock value using the wire format used by Android.
     public func synchronizeTime(date: Date = .now, calendar: Calendar = .autoupdatingCurrent) {
+        if isDebugUIOverrideActive { return }
         guard activePeripheral?.state == .connected, let characteristic = timeCharacteristic else { return }
         guard characteristic.properties.contains(.write) || characteristic.properties.contains(.writeWithoutResponse) else {
             lastWriteError = "The watch time characteristic is not writable."
@@ -388,6 +611,11 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     /// Returns true only after every write has actually been acknowledged
     /// (or handed to the radio for write-without-response characteristics).
     public func sendWeather(city: Data, conditionIDs: Data, minimumTemperatures: Data, maximumTemperatures: Data) async -> Bool {
+        if isDebugUIOverrideActive {
+            // Simulated watch acknowledgement; automatic sync is guarded
+            // off in ContentView, so this only answers manual syncs.
+            return connectionState == .connected
+        }
         let payloads: [(String, Data)] = [
             (AsteroidProtocol.Weather.city, city),
             (AsteroidProtocol.Weather.conditionIDs, conditionIDs),
@@ -569,6 +797,9 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
 
 extension AsteroidBluetoothClient: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        // Never let real Bluetooth state (e.g. simulator .unsupported)
+        // overwrite a forced debug UI state.
+        guard !isDebugUIOverrideActive else { return }
         switch central.state {
         case .poweredOn:
             availability = .poweredOn
@@ -603,6 +834,7 @@ extension AsteroidBluetoothClient: CBCentralManagerDelegate {
 
     public func centralManager(_ central: CBCentralManager,
                                willRestoreState dict: [String: Any]) {
+        guard !isDebugUIOverrideActive else { return }
         let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
         let savedIdentifier = UserDefaults.standard.string(forKey: Self.savedWatchIdentifierKey)
         for peripheral in restored {
