@@ -83,4 +83,66 @@ final class AsteroidOSSyncKitTests: XCTestCase {
             XCTAssertEqual(error as? WeatherForecastError, .invalidResponse)
         }
     }
+
+    func testDebugUIFlagResolutionPrecedence() {
+        let defaults = UserDefaults(suiteName: "DebugUIFlagsTests")!
+        defaults.removePersistentDomain(forName: "DebugUIFlagsTests")
+        defaults.set("disconnected", forKey: "debugUIState")
+
+        // UserDefaults is the fallback.
+        XCTAssertEqual(
+            DebugUIFlags.resolveValue(argumentName: "--debug-ui",
+                                      environmentKey: "DEBUG_UI_STATE",
+                                      defaultsKey: "debugUIState",
+                                      arguments: ["AsteroidOSSync"],
+                                      environment: [:],
+                                      defaults: defaults),
+            "disconnected")
+        // Environment beats UserDefaults.
+        XCTAssertEqual(
+            DebugUIFlags.resolveValue(argumentName: "--debug-ui",
+                                      environmentKey: "DEBUG_UI_STATE",
+                                      defaultsKey: "debugUIState",
+                                      arguments: ["AsteroidOSSync"],
+                                      environment: ["DEBUG_UI_STATE": " Connected "],
+                                      defaults: defaults),
+            "connected")
+        // Launch argument beats both, in = and two-token forms.
+        XCTAssertEqual(
+            DebugUIFlags.resolveValue(argumentName: "--debug-ui",
+                                      environmentKey: "DEBUG_UI_STATE",
+                                      defaultsKey: "debugUIState",
+                                      arguments: ["AsteroidOSSync", "--debug-ui=scan-found"],
+                                      environment: ["DEBUG_UI_STATE": "connected"],
+                                      defaults: defaults),
+            "scan-found")
+        XCTAssertEqual(
+            DebugUIFlags.resolveValue(argumentName: "--debug-page",
+                                      environmentKey: "DEBUG_UI_PAGE",
+                                      defaultsKey: "debugUIPage",
+                                      arguments: ["AsteroidOSSync", "--debug-page", "ssh"],
+                                      environment: [:],
+                                      defaults: defaults),
+            "ssh")
+        // Nothing set (or blank) resolves to nil, unknown values stay
+        // unknown so the enum lookup rejects them.
+        XCTAssertNil(DebugUIFlags.resolveValue(argumentName: "--debug-ui",
+                                               environmentKey: "DEBUG_UI_STATE",
+                                               defaultsKey: "missing",
+                                               arguments: ["AsteroidOSSync"],
+                                               environment: ["DEBUG_UI_STATE": "  "],
+                                               defaults: defaults))
+        XCTAssertNil(DebugUIState(rawValue: "bogus"))
+        defaults.removePersistentDomain(forName: "DebugUIFlagsTests")
+    }
+
+    func testDebugUIStateScreenMapping() {
+        XCTAssertFalse(DebugUIState.scanEmpty.showsWatchDetails)
+        XCTAssertFalse(DebugUIState.scanFound.showsWatchDetails)
+        XCTAssertFalse(DebugUIState.bluetoothOff.showsWatchDetails)
+        XCTAssertTrue(DebugUIState.connecting.showsWatchDetails)
+        XCTAssertTrue(DebugUIState.connected.showsWatchDetails)
+        XCTAssertTrue(DebugUIState.disconnected.showsWatchDetails)
+        XCTAssertTrue(DebugUIState.failed.showsWatchDetails)
+    }
 }
