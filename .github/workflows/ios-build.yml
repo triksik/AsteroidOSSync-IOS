@@ -62,8 +62,10 @@ jobs:
           done
 
       # Launch/UI smoke test only: the simulator has no Bluetooth, so
-      # BLE/watch features cannot be exercised here. Prefer an iOS 26
-      # runtime so the Liquid Glass code paths actually activate.
+      # BLE/watch features cannot be exercised here. DEBUG-only debug UI
+      # flags (debugUIState/debugUIPage defaults) force each page/state
+      # as in regular use. Prefer an iOS 26 runtime so the Liquid Glass
+      # code paths actually activate.
       - name: Simulator smoke test (launch + screenshots)
         run: |
           set -euo pipefail
@@ -101,11 +103,35 @@ jobs:
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
+          # Debug UI flags (DEBUG builds only, see DebugUIState.swift):
+          # seed debugUIState/debugUIPage in the app's defaults before each
+          # launch so every page can be captured as in regular use, even
+          # though the simulator has no Bluetooth.
+          seed() {
+            state="$1"
+            page="$2"
+            xcrun simctl terminate "$UDID" org.asteroidos.sync.ios || true
+            xcrun simctl spawn "$UDID" defaults write \
+              org.asteroidos.sync.ios debugUIState -string "$state"
+            if [ -n "$page" ]; then
+              xcrun simctl spawn "$UDID" defaults write \
+                org.asteroidos.sync.ios debugUIPage -string "$page"
+            else
+              xcrun simctl spawn "$UDID" defaults delete \
+                org.asteroidos.sync.ios debugUIPage || true
+            fi
+            # No stale saved watch: the debug state alone must decide
+            # whether the scan or detail screen shows.
+            xcrun simctl spawn "$UDID" defaults delete \
+              org.asteroidos.sync.ios selectedWatchName || true
+          }
           capture() {
             name="$1"
             appearance="$2"
+            state="$3"
+            page="$4"
+            seed "$state" "$page"
             xcrun simctl ui "$UDID" appearance "$appearance"
-            xcrun simctl terminate "$UDID" org.asteroidos.sync.ios || true
             if ! xcrun simctl launch "$UDID" org.asteroidos.sync.ios; then
               echo "::error::App failed to launch ($name, $appearance)"
               ls -lt ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -20 || true
@@ -122,18 +148,15 @@ jobs:
             xcrun simctl io "$UDID" screenshot "$SHOTS/$name-$appearance.png"
             echo "Screenshot: $name-$appearance.png"
           }
-          # Scan screen: shows the Liquid Glass scan button.
+          # Every main page/state, light and dark. The connecting state is
+          # left to manual debugging: it auto-completes to connected.
           for appearance in light dark; do
-            capture main "$appearance"
-          done
-          # Watch-detail screen: seeding selectedWatchName (the @AppStorage
-          # key ContentView reads) makes the app open on the detail screen
-          # without a paired watch, so the Liquid Glass connect button is
-          # captured too. Simulator-only state; no app code change.
-          xcrun simctl spawn "$UDID" defaults write \
-            org.asteroidos.sync.ios selectedWatchName -string "AsteroidOS watch"
-          for appearance in light dark; do
-            capture detail "$appearance"
+            capture main "$appearance" scan-empty ""
+            capture scan-found "$appearance" scan-found ""
+            capture detail-disconnected "$appearance" disconnected ""
+            capture detail-connected "$appearance" connected ""
+            capture weather "$appearance" connected weather
+            capture ssh "$appearance" connected ssh
           done
           ls -lh "$SHOTS"
 
