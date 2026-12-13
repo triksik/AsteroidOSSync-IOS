@@ -14,3 +14,11 @@ local.properties
 .idea/
 *.iml
 app/*.iml
+
+# Xcode / SwiftPM
+DerivedData/
+xcuserdata/
+.build/
+.swiftpm/
+*.ipa
+.DS_Store
