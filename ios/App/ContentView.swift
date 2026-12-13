@@ -375,7 +375,7 @@ struct ContentView: View {
 
     private var connectionButton: some View {
         Button(action: toggleConnection) {
-            Image(systemName: bluetooth.connectionState == .connected ? "bluetooth.slash" : "bluetooth")
+            Image(systemName: bluetooth.connectionState == .connected ? "antenna.radiowaves.left.and.right.slash" : "antenna.radiowaves.left.and.right")
                 .font(.title2.weight(.semibold))
                 .frame(width: 56, height: 56)
         }
