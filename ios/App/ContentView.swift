@@ -232,11 +232,22 @@ struct ContentView: View {
                         Button {
                             selectWatch(watch)
                         } label: {
-                            Text(watch.name)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
+                            HStack(spacing: 12) {
+                                Image(systemName: "applewatch")
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                                Text(watch.name)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityHint("Connect to this watch")
                     }
                 }
                 .listStyle(.plain)
@@ -344,7 +355,7 @@ struct ContentView: View {
                 .listStyle(.insetGrouped)
             } else {
                 VStack(spacing: 14) {
-                    Image(systemName: "icloud")
+                    Image(systemName: detailStatusSymbol)
                         .font(.system(size: 76, weight: .regular))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
@@ -353,6 +364,13 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal)
+                    if let detailStatusHint {
+                        Text(detailStatusHint)
+                            .font(.subheadline)
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal)
+                    }
                     Button {
                         showingWeatherSettings = true
                     } label: {
@@ -391,6 +409,23 @@ struct ContentView: View {
         case .failed(let message): message
         case .idle, .scanning: "Disconnected"
         case .connected: "Connected"
+        }
+    }
+
+    private var detailStatusSymbol: String {
+        switch bluetooth.connectionState {
+        case .connecting: "antenna.radiowaves.left.and.right"
+        case .failed: "exclamationmark.triangle"
+        case .idle, .scanning, .connected: "applewatch.slash"
+        }
+    }
+
+    private var detailStatusHint: String? {
+        switch bluetooth.connectionState {
+        case .connecting: "Make sure your watch is nearby and awake."
+        case .failed: "Tap the button below to try again."
+        case .idle, .scanning: "Tap the button below to connect to your watch."
+        case .connected: nil
         }
     }
 
