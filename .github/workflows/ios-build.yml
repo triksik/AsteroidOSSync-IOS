@@ -139,7 +139,12 @@ jobs:
               exit 1
             fi
             sleep 5
-            if ! xcrun simctl spawn "$UDID" launchctl list | grep -q org.asteroidos.sync.ios; then
+            # Do not pipe into `grep -q` here: grep exits on first match,
+            # launchctl then dies with SIGPIPE ("broken pipe"), and under
+            # `set -o pipefail` the pipeline reports failure even though
+            # the app is running. Capture first, then match in-shell.
+            running="$(xcrun simctl spawn "$UDID" launchctl list || true)"
+            if [[ "$running" != *org.asteroidos.sync.ios* ]]; then
               echo "::error::App not running after launch ($name, $appearance); possible crash"
               ls -lt ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -20 || true
               cat ~/Library/Logs/DiagnosticReports/*Asteroid* 2>/dev/null | head -200 || true
