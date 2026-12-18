@@ -4,9 +4,13 @@ This repository contains an independent, community-made iOS port of the Asteroid
 
 The upstream project is the Android app [AsteroidOS/AsteroidOSSync](https://github.com/AsteroidOS/AsteroidOSSync). Its license is GPL-3.0-or-later. This iOS port is distributed under the same GPL-3.0-or-later terms; see [LICENSE](LICENSE) and [AUTHORS](AUTHORS). The complete corresponding source for the iOS app and its build workflow is available in [ios/](ios/) on this branch.
 
-## Status
+## Status: first beta (0.3.0)
 
-This is experimental software. The iOS app, watch daemon patch, and package installer have not been validated together on physical hardware. The automatic push build is simulator-only; this work has not produced or published an IPA. See [the port review](ios/PORTING_REVIEW.md) and [watch bridge setup notes](watch-bridge/README.md) for current limits.
+This is **beta, experimental software** for testers with a physical iPhone and AsteroidOS watch. CI verifies unit tests, Debug/Release simulator builds, and simulator screenshots (Liquid Glass on iOS 26, material fallback below). It does **not** verify Bluetooth against a real watch: discovery/reconnect, battery, time sync, screenshot-to-Photos, weather, find-my-watch/phone, ANCS notifications, and the watch-bridge SSH/.ipk path all still need hardware validation, in that order. Expect bugs; please report them with device/watch models and versions (never an API key).
+
+Known limits by design on iOS: no general media title/control, no changing the iPhone ringer/silent mode, no Siri on the watch, and no call audio (that needs classic Bluetooth HFP plus watch audio routing). Notifications arrive via ANCS after pairing, not through this app. Background reconnect and weather sync are best-effort — iOS may suspend the app.
+
+No IPA is published yet. A manual CI run with `build_ipa` produces an **unsigned** Release IPA artifact (7-day retention) for AltStore Classic/AltServer sideloading with the tester's own Apple Account; free accounts need weekly refresh and allow 3 sideloaded apps. TestFlight would require a paid Apple Developer account and App Store review. See [ios/BETA.md](ios/BETA.md) for the beta checklist, [the port review](ios/PORTING_REVIEW.md), and [watch bridge setup notes](watch-bridge/README.md).
 
 ## First test and feedback
 
