@@ -240,7 +240,7 @@ struct ContentView: View {
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(.secondary)
                                     .accessibilityHidden(true)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -255,6 +255,16 @@ struct ContentView: View {
                 .frame(maxHeight: 260)
             }
 
+            if bluetooth.discoveredWatches.isEmpty,
+               bluetooth.availability == .poweredOn,
+               bluetooth.connectionState != .scanning {
+                Text("Make sure your watch is nearby, awake, and Bluetooth is on, then tap search again.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
+
             Spacer(minLength: 8)
 
             Button {
@@ -262,9 +272,20 @@ struct ContentView: View {
             } label: {
                 Label("Weather settings", systemImage: "cloud.sun")
             }
-            .padding(.bottom, 12)
+            Text(betaVersionLabel)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Beta version, experimental software")
+                .padding(.top, 4)
+                .padding(.bottom, 12)
         }
         .padding(.horizontal)
+    }
+
+    private var betaVersionLabel: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "3"
+        return "Beta \(version) (\(build)) · Experimental"
     }
 
     private var scanSummary: String {
@@ -307,6 +328,8 @@ struct ContentView: View {
                                 Image(systemName: batterySymbol)
                             }
                             .foregroundStyle(.secondary)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(bluetooth.batteryLevel.map { "Watch battery \($0) percent" } ?? "Watch battery unknown")
                         }
                     }
 
@@ -367,7 +390,7 @@ struct ContentView: View {
                     if let detailStatusHint {
                         Text(detailStatusHint)
                             .font(.subheadline)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal)
                     }
