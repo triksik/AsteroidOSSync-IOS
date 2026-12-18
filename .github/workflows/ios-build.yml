@@ -1,10 +1,6 @@
 name: iOS build
 
 on:
-  push:
-    paths:
-      - "ios/**"
-      - ".github/workflows/ios-build.yml"
   pull_request:
     paths:
       - "ios/**"
