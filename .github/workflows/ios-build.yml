@@ -1,6 +1,7 @@
 name: iOS build
 
 on:
+  # PR + manual only: one macOS job per commit (push+PR duplicated it).
   pull_request:
     paths:
       - "ios/**"
@@ -39,7 +40,10 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
-      - name: Run package tests
+      # Includes MockWatchTests: CoreBluetoothMock simulated AsteroidOS
+      # watch driving scan/connect/discover/subscribe/read/write, since
+      # the simulator has no Bluetooth radio.
+      - name: Run package tests (incl. mock-watch BLE harness)
         working-directory: ios
         run: swift test
 
@@ -135,12 +139,10 @@ jobs:
               exit 1
             fi
             sleep 5
-            # Do not pipe into `grep -q` here: grep exits on first match,
-            # launchctl then dies with SIGPIPE ("broken pipe"), and under
-            # `set -o pipefail` the pipeline reports failure even though
-            # the app is running. Capture first, then match in-shell.
-            running="$(xcrun simctl spawn "$UDID" launchctl list || true)"
-            if [[ "$running" != *org.asteroidos.sync.ios* ]]; then
+            # Capture first, match in-shell: `launchctl | grep -q` under
+            # pipefail dies with SIGPIPE and false-fails a running app.
+            running="$(xcrun simctl spawn "$UDID" launchctl list)"
+            if ! grep -q org.asteroidos.sync.ios <<<"$running"; then
               echo "::error::App not running after launch ($name, $appearance); possible crash"
               ls -lt ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -20 || true
               cat ~/Library/Logs/DiagnosticReports/*Asteroid* 2>/dev/null | head -200 || true
