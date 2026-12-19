@@ -1,10 +1,7 @@
 name: iOS build
 
 on:
-  push:
-    paths:
-      - "ios/**"
-      - ".github/workflows/ios-build.yml"
+  # PR + manual only: one macOS job per commit (push+PR duplicated it).
   pull_request:
     paths:
       - "ios/**"
@@ -20,26 +17,159 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      # Contents.json references the icon PNG; if a text-only change
+      # dropped the binary, regenerate it so the asset catalog is whole.
+      - name: Regenerate app icon if missing
+        run: |
+          icon=ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+          if [ ! -f "$icon" ]; then
+            python3 ios/scripts/generate_app_icon.py
+          fi
 
       - name: Show Xcode version
         run: xcodebuild -version
 
-      - name: Build simulator app
-        run: >-
-          xcodebuild
-          -project ios/AsteroidOSSync.xcodeproj
-          -scheme AsteroidOSSync
-          -configuration Debug
-          -sdk iphonesimulator
-          -destination 'generic/platform=iOS Simulator'
-          -derivedDataPath "$RUNNER_TEMP/SimulatorBuild"
-          CODE_SIGNING_ALLOWED=NO
-          build
+      # Includes MockWatchTests: CoreBluetoothMock simulated AsteroidOS
+      # watch driving scan/connect/discover/subscribe/read/write, since
+      # the simulator has no Bluetooth radio.
+      - name: Run package tests (incl. mock-watch BLE harness)
+        working-directory: ios
+        run: swift test
+
+      - name: Build simulator app (Debug and Release)
+        run: |
+          for config in Debug Release; do
+            xcodebuild \
+              -project ios/AsteroidOSSync.xcodeproj \
+              -scheme AsteroidOSSync \
+              -configuration "$config" \
+              -sdk iphonesimulator \
+              -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath "$RUNNER_TEMP/SimulatorBuild-$config" \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+          done
+
+      # Launch/UI smoke test only: the simulator has no Bluetooth, so
+      # BLE/watch features cannot be exercised here. DEBUG-only debug UI
+      # flags (debugUIState/debugUIPage defaults) force each page/state
+      # as in regular use. Prefer an iOS 26 runtime so the Liquid Glass
+      # code paths actually activate.
+      - name: Simulator smoke test (launch + screenshots)
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun simctl list runtimes
+          read -r UDID RUNTIME DEVICE_NAME <<EOF
+          $(xcrun simctl list devices available --json | python3 -c '
+          import json, re, sys
+          data = json.load(sys.stdin)
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              m = re.search(r"iOS-(\d+)-(\d+)", runtime)
+              version = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+              for d in devices:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      # Prefer iOS 26.x (Liquid Glass), then newest runtime.
+                      candidates.append(((version[0] == 26, version), d["udid"], runtime, d["name"].replace(" ", "_")))
+          if not candidates:
+              sys.exit("No available iPhone simulator found")
+          candidates.sort(reverse=True)
+          _, udid, runtime, name = candidates[0]
+          print(udid, runtime, name)
+          ')
+          EOF
+          echo "Simulator: $DEVICE_NAME ($UDID)"
+          echo "Runtime: $RUNTIME"
+          case "$RUNTIME" in
+            *iOS-26-*) echo "iOS 26 runtime: Liquid Glass paths will be exercised." ;;
+            *) echo "::warning::No iOS 26 simulator runtime; Liquid Glass will NOT be exercised." ;;
+          esac
+          APP="$RUNNER_TEMP/SimulatorBuild-Debug/Build/Products/Debug-iphonesimulator/AsteroidOSSync.app"
+          test -d "$APP"
+          SHOTS="$RUNNER_TEMP/simulator-screenshots"
+          mkdir -p "$SHOTS"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          # Debug UI flags (DEBUG builds only, see DebugUIState.swift):
+          # seed debugUIState/debugUIPage in the app's defaults before each
+          # launch so every page can be captured as in regular use, even
+          # though the simulator has no Bluetooth.
+          seed() {
+            state="$1"
+            page="$2"
+            xcrun simctl terminate "$UDID" org.asteroidos.sync.ios || true
+            xcrun simctl spawn "$UDID" defaults write \
+              org.asteroidos.sync.ios debugUIState -string "$state"
+            if [ -n "$page" ]; then
+              xcrun simctl spawn "$UDID" defaults write \
+                org.asteroidos.sync.ios debugUIPage -string "$page"
+            else
+              xcrun simctl spawn "$UDID" defaults delete \
+                org.asteroidos.sync.ios debugUIPage || true
+            fi
+            # No stale saved watch: the debug state alone must decide
+            # whether the scan or detail screen shows.
+            xcrun simctl spawn "$UDID" defaults delete \
+              org.asteroidos.sync.ios selectedWatchName || true
+          }
+          capture() {
+            name="$1"
+            appearance="$2"
+            state="$3"
+            page="$4"
+            seed "$state" "$page"
+            xcrun simctl ui "$UDID" appearance "$appearance"
+            if ! xcrun simctl launch "$UDID" org.asteroidos.sync.ios; then
+              echo "::error::App failed to launch ($name, $appearance)"
+              ls -lt ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -20 || true
+              cat ~/Library/Logs/DiagnosticReports/*Asteroid* 2>/dev/null | head -200 || true
+              exit 1
+            fi
+            sleep 5
+            # Capture first, match in-shell: `launchctl | grep -q` under
+            # pipefail dies with SIGPIPE and false-fails a running app.
+            running="$(xcrun simctl spawn "$UDID" launchctl list)"
+            if ! grep -q org.asteroidos.sync.ios <<<"$running"; then
+              echo "::error::App not running after launch ($name, $appearance); possible crash"
+              ls -lt ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -20 || true
+              cat ~/Library/Logs/DiagnosticReports/*Asteroid* 2>/dev/null | head -200 || true
+              exit 1
+            fi
+            xcrun simctl io "$UDID" screenshot "$SHOTS/$name-$appearance.png"
+            echo "Screenshot: $name-$appearance.png"
+          }
+          # Every main page/state, light and dark. The connecting state is
+          # left to manual debugging: it auto-completes to connected.
+          for appearance in light dark; do
+            capture main "$appearance" scan-empty ""
+            capture scan-found "$appearance" scan-found ""
+            capture detail-disconnected "$appearance" disconnected ""
+            capture detail-connected "$appearance" connected ""
+            capture weather "$appearance" connected weather
+            capture ssh "$appearance" connected ssh
+          done
+          ls -lh "$SHOTS"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-screenshots
+          path: ${{ runner.temp }}/simulator-screenshots
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Build unsigned iPhone app and package IPA
         if: github.event_name == 'workflow_dispatch' && inputs.build_ipa
@@ -47,14 +177,14 @@ jobs:
           xcodebuild \
             -project ios/AsteroidOSSync.xcodeproj \
             -scheme AsteroidOSSync \
-            -configuration Debug \
+            -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DeviceBuild" \
             CODE_SIGNING_ALLOWED=NO \
             build
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
-          cp -R "$RUNNER_TEMP/DeviceBuild/Build/Products/Debug-iphoneos/AsteroidOSSync.app" "$RUNNER_TEMP/ipa/Payload/"
+          cp -R "$RUNNER_TEMP/DeviceBuild/Build/Products/Release-iphoneos/AsteroidOSSync.app" "$RUNNER_TEMP/ipa/Payload/"
           cd "$RUNNER_TEMP/ipa"
           /usr/bin/zip -qr "$RUNNER_TEMP/AsteroidOSSync.ipa" Payload
 
@@ -62,9 +192,6 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.build_ipa
         with:
           name: asteroid-ios-build
-          path: |
-            ${{ runner.temp }}/SimulatorBuild/Build/Products/Debug-iphonesimulator/AsteroidOSSync.app
-            ${{ runner.temp }}/AsteroidOSSync.ipa
+          path: ${{ runner.temp }}/AsteroidOSSync.ipa
           if-no-files-found: error
           retention-days: 7
-

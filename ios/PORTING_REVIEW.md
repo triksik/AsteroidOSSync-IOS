@@ -1,22 +1,22 @@
 # AsteroidOS Sync iOS port review
 
-This repository is currently an Android application. The iOS version should be a separate native Swift app under `ios/`, while the existing Android app remains buildable and available.
+The iOS version is a separate native Swift app under `ios/`; the existing Android app in `app/` remains buildable and available.
 
 ## Port progress
 
-The first native iOS app slice is in place: foreground watch scanning and selection, saved-watch reconnect, battery notifications, time sync on connection/foreground/clock changes, screenshot transfer and Photos save, and five-day weather sync using the watch's existing characteristic encoding. Weather accepts the user's OpenWeather API key in Keychain and can use a one-shot current-location fix; configured weather sync runs on connection, foreground entry, and periodically while the app is active. iOS does not guarantee a repeating task while the app is suspended. The code has compiled on a hosted Mac, but BLE behavior has not been exercised against a physical watch.
+The first native iOS app slice is in place: foreground watch scanning and selection, saved-watch reconnect, battery notifications, time sync on connection/foreground/clock changes, screenshot transfer and Photos save, and five-day weather sync using the watch's existing characteristic encoding. Weather accepts the user's OpenWeather API key in Keychain and can use a one-shot current-location fix; configured weather sync runs on connection, foreground entry, and periodically while the app is active. iOS does not guarantee a repeating task while the app is suspended. CI compiles the app and runs package unit tests on a hosted Mac, but BLE behavior has not been exercised against a physical watch.
 
 ## Feature mapping
 
 | Android feature | iOS path | Feasibility and caveats |
 | --- | --- | --- |
-| Find and connect to AsteroidOS watch; remember selected watch | Core Bluetooth central, with AccessorySetupKit for a system guided picker where supported | Feasible. iOS owns the BLE connection lifecycle. Background BLE events can wake the app, but iOS does not allow an always-running service. Scanning and reconnect behavior need to be designed around suspension and state restoration. |
+| Find and connect to AsteroidOS watch; remember selected watch | Core Bluetooth central with in-app picker (AccessorySetupKit is not implemented; it would need an entitlement and Info.plist keys) | Implemented. iOS owns the BLE connection lifecycle. Background BLE events can wake the app, but iOS does not allow an always-running service. Scanning, reconnect, and state restoration are designed around suspension. |
 | Connection status and watch battery | Core Bluetooth service discovery and Battery Service notifications | Feasible. The app can show battery while connected and refresh after reconnect. |
 | Clock and timezone sync | Send the existing six-byte time payload on connection, foreground, and significant clock/timezone changes | Feasible. iOS will not provide Android-style exact daily alarms while suspended, so periodic refresh must be best effort. |
 | Weather, city, five-day forecast | Core Location plus an HTTPS forecast provider; reuse the current AsteroidOS weather characteristic encoding | Implemented with user-supplied OpenWeather API key stored in Keychain and one-shot current location. Automatic sync runs on watch connection, app foreground entry, and periodically while active. Background refresh is system controlled; no built-in provider key is copied from Android. |
-| Watch screenshot download and save | Preserve the watch screenshot request/transfer protocol; receive over BLE and save through Photos APIs | Feasible, subject to iOS BLE payload/transfer limits and explicit Photos access. The current Android chunking/reassembly behavior needs to be ported and checked against the watch firmware. |
+| Watch screenshot download and save | Preserve the watch screenshot request/transfer protocol; receive over BLE and save through Photos APIs | Implemented with Android-compatible header/reassembly, subject to iOS BLE payload/transfer limits and explicit Photos access. Still needs checking against watch firmware. |
 | Forward notifications from other apps | The watch implements Apple's Notification Center Service (ANCS) and receives iPhone notifications directly after BLE pairing | This does not require the iOS app to inspect Notification Center or relay notification contents. AsteroidOS documentation says iPhone users must pair through a BLE scanner/communication app such as nRF Connect because BLE-only watches do not appear in iOS Bluetooth Settings. Verify this pairing and notification flow on the target watch. The Android custom notification GATT profile is not the iPhone notification path. |
-| SSH shell over BLE and install `.ipk` apps | Watch-side GATT-to-SSH service, pinned iOS SSH client, Wi-Fi bootstrap, and confirmed package upload/install | Source is present on both sides, but the watch patch has not been applied to upstream source or built. No hardware/device-image validation exists yet. The installer requires a package for the exact watch image and an account allowed to run `opkg`. |
+| SSH shell over BLE and install `.ipk` apps | Watch-side GATT-to-SSH service, pinned iOS SSH client, Wi-Fi bootstrap, and confirmed package upload/install | Source is present on both sides and the watch patches are apply-checked against the pinned upstream commit in CI, but no watch image has been built. No hardware/device-image validation exists yet. The installer requires a package for the exact watch image and an account allowed to run `opkg`. |
 | Incoming call notification and answer/reject | The watch receives calls through native ANCS; the ANCS patches expose the advertised positive/negative actions as notification buttons | Source patches now fetch the action labels and invoke ANCS Perform Notification Action. Apple says these actions may answer or decline a call. It still needs an AsteroidOS build and phone/watch validation; it does not route call audio to the watch. |
 | Media title/artist, playback state, play/pause/skip, volume | No general system-wide iOS equivalent for a BLE companion app | Android reads other apps’ media sessions and can control them. iOS remote-command APIs are for the app that owns the active Now Playing session; they do not let this companion enumerate/control arbitrary players. A separate supported accessory audio control path or integrations with specific media apps would be needed. |
 | Change iPhone ringer/silent mode when watch connects | No supported public API to read or change the iPhone’s hardware silent/ringer state | The Android feature that silences the phone and later restores its prior ringer mode cannot be ported. An in-app setting can only affect this app’s own behavior. |
@@ -58,6 +58,68 @@ GitHub Actions macOS runners can build and package an IPA for testing. A hosted 
 - Time service/characteristic: `00005071-0000-0000-0000-00A57E401D05` / `00005001-0000-0000-0000-00A57E401D05`.
 - Time payload: six bytes: year minus 1900, zero-based month, day, 24-hour, minute, second, in the watch’s existing format.
 - Other custom service UUIDs are listed in the Android `AsteroidUUIDS` class. Their payload encodings must be carried over without changing firmware expectations.
+
+## Debug UI flags (DEBUG builds only)
+
+The simulator has no Bluetooth, so a Debug build can be forced into any
+page/state as it would look in regular use. Release builds ignore these
+flags entirely (`DebugUIFlags` in
+`ios/Sources/AsteroidOSSyncKit/DebugUIState.swift` returns `nil` outside
+`#if DEBUG`, and no `CBCentralManager` is created when a state is forced,
+so real Bluetooth state can never overwrite it).
+
+Set a state and/or a sheet three ways (launch argument wins over
+environment, which wins over UserDefaults):
+
+| Flag | Launch argument | Environment | UserDefaults key |
+| --- | --- | --- | --- |
+| State | `--debug-ui=<state>` | `DEBUG_UI_STATE` | `debugUIState` |
+| Page (sheet) | `--debug-page=<page>` | `DEBUG_UI_PAGE` | `debugUIPage` |
+
+States (`--debug-ui`): `scan-empty` (searching, none found), `scan-found`
+(fake discovered-watches list), `connecting` (detail screen; completes to
+connected after ~8 s), `connected` (detail screen, 73 % battery,
+screenshot/weather/watch-finder/bridge features available),
+`disconnected` (detail screen; connect button reconnects),
+`bluetooth-off`, `unauthorized`, `unsupported` (scan screen with the
+matching message), `failed` (detail screen with a connection error).
+
+Pages (`--debug-page`): `weather` (weather settings sheet), `ssh`
+(watch-app SSH installer sheet). Combine with a state, e.g.
+`connected` + `ssh`.
+
+Interactions stay live as fakes: tapping scan searches then finds the
+fake watches, tapping a watch (or the connect button) goes
+connecting → connected, disconnect/unpair return to the disconnected /
+scan screens, find-my-watch and time sync are no-ops, the screenshot
+button simulates transfer progress, and manual weather sync is
+acknowledged by the fake watch. Automatic weather sync is disabled
+while a state is forced, so no real location/weather fetch fires. SSH
+over BLE has no fake peer and errors immediately; SSH over Wi-Fi still
+uses the real network path.
+
+Examples:
+
+```sh
+# Defaults (persists across launches until deleted):
+xcrun simctl spawn booted defaults write org.asteroidos.sync.ios \
+  debugUIState -string connected
+xcrun simctl spawn booted defaults write org.asteroidos.sync.ios \
+  debugUIPage -string weather
+xcrun simctl launch booted org.asteroidos.sync.ios
+# Clear again:
+xcrun simctl spawn booted defaults delete org.asteroidos.sync.ios debugUIState
+xcrun simctl spawn booted defaults delete org.asteroidos.sync.ios debugUIPage
+
+# One-off launch argument / environment:
+xcrun simctl launch booted org.asteroidos.sync.ios --debug-ui=scan-found
+SIMCTL_CHILD_DEBUG_UI_STATE=disconnected \
+  xcrun simctl launch booted org.asteroidos.sync.ios
+```
+
+CI uses the defaults form to capture `main`, `scan-found`,
+`detail-disconnected`, `detail-connected`, `weather` and `ssh` in light
+and dark into the `simulator-screenshots` artifact.
 
 ## Primary Apple references
 

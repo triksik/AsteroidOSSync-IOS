@@ -6,7 +6,7 @@ This folder contains the Find Phone watch app and an experimental SSH-over-BLE b
 
 The iOS client subscribes to AsteroidOS's existing Notification Feedback characteristic and turns the one-byte `0x01` event into a local notification. The watch-side daemon patch defines the matching `FindPhone` D-Bus method, and the launcher app `find-phone/` invokes it. Launching the watch app sends the event; it does not alter the stock AsteroidOS launcher or UI.
 
-The daemon patches target AsteroidOS `asteroid-btsyncd` commit `e14fbcd9a157f0988204e874b03f6f800f89d645`; their existing source hunks match that revision, but no AsteroidOS build has been run. The meta-asteroid bbappends apply them during package builds.
+The daemon patches target AsteroidOS `asteroid-btsyncd` commit `e14fbcd9a157f0988204e874b03f6f800f89d645` and are apply-checked against it in CI (`.github/workflows/watch-bridge.yml`), but no AsteroidOS build has been run. The meta-asteroid bbappends apply them during package builds and install a D-Bus system-bus policy (`org.asteroidos.btsyncd.conf`) so the daemon can own its find-phone name; if that name cannot be owned, the daemon logs it and keeps running without find-phone.
 
 ### Build the watch packages
 
@@ -24,7 +24,7 @@ bitbake asteroid-btsyncd asteroid-launcher asteroid-find-phone
 
 The resulting `.ipk` files are placed under `build/tmp/deploy/ipk/<target-architecture>/`. Build and install them for the same watch image. This repository does not build, publish, or release watch packages.
 
-The iPhone must have AsteroidOS Sync running and notifications allowed when the watch app requests the phone finder. Local alerts depend on the user's iOS notification permission.
+The iPhone must have AsteroidOS Sync installed with notifications allowed when the watch app requests the phone finder; the alert is posted from app-level code so a background BLE wake can deliver it, but iOS may still suppress sound under Silent mode or Focus. Local alerts depend on the user's iOS notification permission.
 
 ## SSH bridge and app installation
 
