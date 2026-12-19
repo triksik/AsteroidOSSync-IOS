@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Combine
-import CoreBluetooth
+// CoreBluetooth types come via CoreBluetoothMock aliases
+// (CoreBluetoothTypeAliases.swift): native on device, mock in simulator.
 import Foundation
 
 public struct WatchCandidate: Identifiable, Equatable {
@@ -157,7 +158,10 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
     }
     private var debugTransition: DispatchWorkItem?
 
-    public override init() {
+    /// `forceMockBluetooth` is for tests: it makes CoreBluetoothMock use
+    /// its simulated stack even on a macOS test host (not a simulator),
+    /// where the factory would otherwise return the native manager.
+    public init(forceMockBluetooth: Bool = false) {
         isTimeSyncEnabled = UserDefaults.standard.object(forKey: Self.timeSyncPreferenceKey) as? Bool ?? true
         debugUIState = DebugUIFlags.state
         super.init()
@@ -167,10 +171,11 @@ public final class AsteroidBluetoothClient: NSObject, ObservableObject {
             // can also trigger a Bluetooth permission prompt.
             applyDebugUIState(debugUIState)
         } else {
-            central = CBCentralManager(
+            central = CBCentralManagerFactory.instance(
                 delegate: self,
                 queue: .main,
-                options: [CBCentralManagerOptionRestoreIdentifierKey: "org.asteroidos.sync.ios.central"]
+                options: [CBCentralManagerOptionRestoreIdentifierKey: "org.asteroidos.sync.ios.central"],
+                forceMock: forceMockBluetooth
             )
         }
     }
